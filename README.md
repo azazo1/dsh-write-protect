@@ -8,6 +8,8 @@ write / edit 工具在所有平台都会挡住保护路径, 并放行额外可�
 
 官方沙箱只有 "整个工作区可写" 和 "全只读" 两档, 管不到工作区内部的某一段, 也不能把工作区外的个别目录并进 allow-list; Codex 一类实现默认会保护 `.git`, 本插件补这一块.
 
+在 Linux 与 macOS 上还顺带堵掉越出文件系统的影响: 沙箱内的命令只能给同一沙箱内的进程发信号 (所以 `pkill` 打不到宿主上你自己的进程); macOS 上另外经不了 LaunchServices 把命令交给 launchd 在沙箱外跑.
+
 ## 安装
 
 Web 端装进 `web` profile:
@@ -50,6 +52,7 @@ dsh plugin --profile web add https://github.com/azazo1/dsh-write-protect/release
     # readDenyPaths: ['secret', '//etc/pki']
     # hardenBroker: false
     # hardenWsl: false
+    # hardenSignals: false
     # readonlyFileName: '.readonly'   # 置空即关闭工作区规则文件识别
     # maxReadOnlyEntries: 200
     # maxGrants: 8
@@ -104,6 +107,12 @@ dsh plugin --profile web add https://github.com/azazo1/dsh-write-protect/release
 - 非 WSL 宿主上即使开启也不改 argv.
 - 用户在插件页拨动开关后该值不再生效.
 
+`hardenSignals` 是进程信号限制的部署 base, 布尔值, 缺省 `true`:
+
+- 开启时让沙箱内的命令只能给同一沙箱内的进程发信号: macOS 在 Seatbelt profile 末尾追加 `(deny signal)` 与 `(allow signal (target same-sandbox))`, Linux 保证 bwrap argv 带 `--unshare-pid` (见 "保护范围").
+- 关掉后不再施加这一层: macOS 上沙箱内的 `kill` / `pkill` 与官方一样能终止宿主上的任意进程, Linux 上不再主动补齐 `--unshare-pid` (官方 bwrap 自身仍会带).
+- 只影响命令沙箱; 用户在插件页拨动开关后该值不再生效.
+
 `readonlyFileName` / `maxReadOnlyEntries` / `maxGrants` / `allowWritableRequests` / `watchProtectedPaths` / `watchTtlMinMs` / `watchTtlMaxMs` 同理, 是只读规则文件, 可写申请与命令侧刷新的部署 base (见后两节), 用户保存过对应字段后该值不再生效.
 
 源码分三块, 边界是"有没有文件系统依赖":
@@ -115,13 +124,13 @@ dsh plugin --profile web add https://github.com/azazo1/dsh-write-protect/release
 | `src/fs.ts` / `src/policy.ts` / `src/provider.ts` | 三个挂载点: write/edit 围栏、沙箱策略、进程沙箱 argv 叠加 | DSH 引擎 |
 | `src/read-fence.ts` | 读拒绝的工具层围栏 (`tools/pre-execute` 判定与 `grep` / `glob` 结果过滤) | DSH 引擎 |
 
-`src/readonly-file.ts` 负责工作区只读规则文件的读取与缓存, `src/path-expand.ts` 负责额外可写根的字面路径展开, `src/request-writable-path.ts` 是可写申请的授权表与 `request_writable_path` 工具, `src/grants-route.ts` 与 `src/grant-notice.ts` 分别是会话面板的 `/api` 路由与撤回通知, `src/seatbelt.ts` 与 `src/wsl.ts` 分别是 macOS broker 加固, Seatbelt 形式的生成与 WSL 互操作加固.
+`src/readonly-file.ts` 负责工作区只读规则文件的读取与缓存, `src/path-expand.ts` 负责额外可写根的字面路径展开, `src/request-writable-path.ts` 是可写申请的授权表与 `request_writable_path` 工具, `src/grants-route.ts` 与 `src/grant-notice.ts` 分别是会话面板的 `/api` 路由与撤回通知, `src/seatbelt.ts` 与 `src/wsl.ts` 分别是 Seatbelt 形式 (路径拒绝, broker 加固) 与 WSL 互操作加固的生成, `src/signals.ts` 是 bwrap 侧信号隔离参数的补齐.
 
 ## 插件页配置
 
 <img src="https://raw.githubusercontent.com/azazo1/dsh-write-protect/HEAD/docs/screenshots/settings-page.png" alt="写入保护插件页配置" width="520">
 
-插件页里 dsh-write-protect 卡片上的配置表单, 从上到下是: 保护路径与额外可写根两个多行文本, 读拒绝路径, 工作区只读规则文件名与最多条目数, 单会话可写授权上限, macOS broker 逃逸加固, WSL 互操作加固, 模型申请可写路径, 监听工作区变化, 以及刷新下界与上界两个毫秒值. 草稿只留在卡片里, 点 "保存" 才写进 profile 的 patch 层并实时生效; 预览面板按当前草稿展开, 不必先保存:
+插件页里 dsh-write-protect 卡片上的配置表单, 从上到下是: 保护路径与额外可写根两个多行文本, 读拒绝路径, 工作区只读规则文件名与最多条目数, 单会话可写授权上限, macOS broker 逃逸加固, WSL 互操作加固, 进程信号限制, 模型申请可写路径, 监听工作区变化, 以及刷新下界与上界两个毫秒值. 草稿只留在卡片里, 点 "保存" 才写进 profile 的 patch 层并实时生效; 预览面板按当前草稿展开, 不必先保存:
 
 ```text
 # 保护路径
@@ -226,6 +235,7 @@ secret
 | 会话写入权限面板 | 全平台 | 列出并撤回本会话授权, 手动加临时可写根; 撤回后向会话投一条通知消息 |
 | macOS broker 加固 | macOS | 堵住 `open` 经 launchd 把命令挪到沙箱外执行 |
 | WSL 互操作加固 | WSL + bwrap | 堵住 Linux 侧 exec Windows PE 把命令挪到沙箱外执行 |
+| 进程信号限制 | Linux, macOS | 沙箱内的命令只能给同一沙箱内的进程发信号, `kill` / `pkill` 打不到宿主上的其它进程 (Landlock runner 除外) |
 
 两类入口的判定方式不同, 这是有意的: write / edit 拿得到目标路径, 因此直接按 gitignore 模式判定 —— 深层嵌套, 尚未存在的匹配一样挡得住, 每条写入只做几次正则; bash 的沙箱 (mount / profile) 只能吃具体路径, 所以那一侧才需要枚举展开. 读拒绝沿用同一套判定: 读工具走引擎的 `tools/pre-execute` 钩子按模式逐路径判定 (那里拿得到会话, 因此能认会话授权), 命令侧则与其他写保护一样靠枚举与正则. 枚举走 `fs.promises`, 每次 readdir / lstat 让出事件循环; 同步的 `resolve()` 只注入模式原文和缓存里已有的路径, 不在会话加载时扫盘. 提示词同样只陈述模式, 不枚举绝对路径.
 
@@ -262,6 +272,44 @@ SBPL 按 last-match-wins 解释, 追加在末尾才能盖过 `(allow default)`. 
 
 插件页的 "macOS broker 逃逸加固" 开关与 patch 的 `hardenBroker` 控制这一个加固是否生效, 缺省开启. 关掉后 provider 原样返回官方 argv, 适合确实需要从沙箱内驱动宿主 GUI 的场景; 关掉即恢复可以被 `open` 打穿的状态. 保护路径与额外可写根的叠加不受这个开关影响.
 
+### 进程信号限制
+
+沙箱内的命令只能给**同一沙箱内**的进程发信号: `pkill -f node` 一类操作打不到
+宿主上用户自己的进程 (编辑器, 浏览器, adb server, 各类 daemon). 两个平台的机制
+不同, 效果一致:
+
+- **macOS**: 官方 profile 是 `(allow default)`, 信号全开. 本插件在末尾追加
+
+  ```text
+  (deny signal)
+  (allow signal (target same-sandbox))
+  ```
+
+  SBPL 按 last-match-wins 解释, `(allow default)` 在前, 于是只剩同一沙箱内的目标
+  可发信号. 系统自带的 `application.sb` 用的正是这一形式.
+- **Linux**: bwrap 的 `--unshare-pid` 建立新的 PID namespace, 沙箱内的 PID 只在
+  那个命名空间里解析, `kill` / `pkill` 因此天然打不到宿主进程. 官方 profile 当前
+  已经带这条参数, 本插件仍会检查并补齐它 (连同缺失时的 `--proc /proc`), 不把保证
+  寄托在官方写法上.
+- **Windows 没有对应能力**: 命令侧本来就没有子路径围栏, 信号也不受限.
+
+共同的效果与边界:
+
+- 沙箱内的命令互相发信号照常: shell 的 job control, `trap`, `timeout` 杀自己的
+  子进程, 脚本清理都在同一沙箱内.
+- 打向沙箱外进程的 `kill` / `pkill` 被内核拒绝 (macOS 报 `Operation not permitted`,
+  Linux 上是 PID 不存在), 而不是静默成功 —— 命令能看清自己没做到.
+- 约束的是沙箱内进程**能做什么**, 不是能对它做什么: harness 到点终止这条命令
+  (超时, 取消) 不受影响, 因为那是从沙箱外发的.
+- 只收紧不放宽, 与保护路径, 读拒绝, 额外可写根互不干扰.
+- **Landlock runner 上无法表达**: 纯文件系统 allow-list 没有 PID 命名空间, 那个
+  runner 下沙箱内的 `kill` 仍能作用于宿主进程, 会告警一次 (有 bwrap 的 Linux 不受
+  影响).
+
+插件页的 "进程信号限制" 开关与 patch 的 `hardenSignals` 控制这一个加固是否生效,
+缺省开启. 关掉后 macOS 不再追加那两条 SBPL 形式, Linux 也不再主动补齐
+`--unshare-pid` (官方 bwrap 自身仍会带).
+
 ### WSL 互操作逃逸加固
 
 官方 Linux bwrap 是 `--ro-bind / /` 加工作区 `--bind`, 没有 seccomp, 也不拦 `execve`. WSL2 会把 Linux 侧启动的 Windows PE (典型路径在 `/mnt/c`) 交给 Windows 宿主创建进程; 那个进程不继承 bwrap 的挂载, 可经 UNC 写回真实磁盘, 于是保护路径的 `--ro-bind` 与 write / edit 围栏都被绕开 —— `read-only` 同样会被打穿. 本插件在探测到 WSL 时, 在官方 profile 之后叠加:
@@ -284,6 +332,7 @@ patch 配置和插件页文本走同一套解析.
 ### 边界与已知限制
 
 - **Windows 上 bash 挡不住, 也放不宽**: write / edit 能挡保护路径、能放行额外根; bash / pwsh 两者都不行. Windows 沙箱只能把整个工作区设成可写或不可写. 这条差别同时写进模型可见的系统提示词与 `request_writable_path` 的工具描述 (只在 Windows 宿主上追加), 免得模型把"命令跑通了"当成"模式没命中".
+- **进程信号限制在 Linux 与 macOS 生效**: macOS 靠 Seatbelt 的 `(deny signal)`, Linux 靠 bwrap 的 `--unshare-pid`; Windows 没有对应能力. Landlock runner 上表达不了, 会告警一次.
 - **broker 加固只在 macOS 生效; WSL 互操作加固只在 WSL + bwrap 生效**: 官方 macOS profile 的 `(allow default)` 让 `open` 能把命令交给 launchd 在沙箱外跑, 本插件追加的拒绝形式堵住这条路. WSL 上对应的代理通道是 PE 互操作, 由 `hardenWsl` 堵住. 两边都只收紧不放宽. Linux 的网络命名空间仍未隔离, 沙箱内仍可连宿主守护进程 (Docker socket, ssh-agent 一类) 让外面代劳, 这类问题本插件不处理.
 - **工作区或额外可写根是整块 Windows 盘时**: tmpfs `/mnt` 之后会把那条路径重新 bind 回去, PE 文件重新可见, 但仍没有 `/run/WSL` 套接字. 真正要在沙箱内用 Windows 程序, 请关掉 `hardenWsl`.
 - **`hardenWsl` 会连带藏掉 `/mnt/wsl`**: WSLg 与 Docker Desktop 的跨发行版挂载都在那里, 沙箱内会看不见.
@@ -324,7 +373,7 @@ just verify     # 以上全流程 + 打包预览
 | `src/fs.ts` / `src/policy.ts` / `src/provider.ts` | 三个挂载点: write/edit 围栏、沙箱 policy (含规则文件, 读拒绝与授权)、进程沙箱 argv 叠加 | DSH 引擎 |
 | `src/read-fence.ts` | 读拒绝的工具层围栏: 派发前按会话 policy 判定, 结果侧过滤 `grep` / `glob` 的命中 | DSH 引擎 |
 
-`src/readonly-file.ts` 读取并校验工作区只读规则文件, `src/request-writable-path.ts` 是 `request_writable_path` 工具与会话授权表 (含撤回), `src/path-expand.ts` 负责额外可写根的字面路径展开 (`~` / 环境变量 / 平台差异), `src/grants-route.ts` 是会话写入权限面板的 `/api` 路由, `src/grant-notice.ts` 负责撤回之后投给会话的那条通知, `src/seatbelt.ts` 与 `src/wsl.ts` 分别是 macOS broker 加固与 WSL 互操作加固的参数生成.
+`src/readonly-file.ts` 读取并校验工作区只读规则文件, `src/request-writable-path.ts` 是 `request_writable_path` 工具与会话授权表 (含撤回), `src/path-expand.ts` 负责额外可写根的字面路径展开 (`~` / 环境变量 / 平台差异), `src/grants-route.ts` 是会话写入权限面板的 `/api` 路由, `src/grant-notice.ts` 负责撤回之后投给会话的那条通知, `src/seatbelt.ts` 与 `src/wsl.ts` 分别是 Seatbelt 形式 (含 broker 加固与进程信号限制) 与 WSL 互操作加固的参数生成, `src/signals.ts` 负责 bwrap 侧信号隔离参数的补齐.
 
 测试覆盖: 纯匹配器语义 (锚定, `**`, 字符类, 取反, 前缀围栏, 目录标记, 大小写, 工作区外不match; 不需要任何临时目录), 路径解析语义 (相对锚定, 解开符号链接, 去重, 通配枚举与取反, 额外可写字面路径), 只读规则文件的解析与校验 (符号链接拒绝, 绝对与越界条目, 条目上限, 缓存与重读), 可写申请的判定矩阵 (直通, 规则文件硬保护, 工作区内旁路, 超限, 四种未获同意的结果) 与授权落到 policy 的通道, 会话面板路由的三个动作 (清单, 手动添加的内外分类与拒绝, 撤回与通知投递), 撤回通知消息的来源标记, 面板数据面的请求体与失败解读, write / edit 按模式判定 (启动后才出现的深层路径、尾部 `/` 与同名文件、工作区边界), 读拒绝的判定与结果过滤 (路径参数的相对解析, 授权放行, `danger-full-access` 不介入, `str_replace_editor` 只挡 `view`, `grep` / `glob` 命中的逐条过滤与全挡时的错误反馈), 读拒绝文本与枚举清单落到 policy 的通道 (与写保护清单各自独立), bwrap / Seatbelt / Landlock 的命令行叠加 (含 WSL 加固的插入位置与读拒绝的挂载顺序), write / edit 工具的拒绝与额外根放行矩阵, 配置通道的 base 与用户覆盖分层, client bundle 的 loader 注册, macOS 上真实 `sandbox-exec` 的内核级端到端 (包括 `open` broker 逃逸的对照组与加固后的拦截验证), 以及 Linux 上真实 `bwrap` 的内核级端到端 (保护路径写入 EROFS, 读取照常, 额外可写根可写; WSL 上再断言 Windows 盘与 interop 套接字被藏掉, 关掉开关后盘仍可见; 本机 bwrap 不可用时整组跳过).
 

@@ -34,6 +34,8 @@ export interface PromptInput {
   allowWritableRequests: boolean
   /** 是否叠加了 WSL 互操作加固, 只在 WSL 宿主上为真. */
   hardenWsl: boolean
+  /** 是否把命令侧的信号限制在同一沙箱内, 只在 macOS / Linux 命令沙箱上为真. */
+  hardenSignals: boolean
 }
 
 /** Windows 上命令侧没有围栏, 必须把这件事直说. */
@@ -87,6 +89,9 @@ export function writeProtectPromptLines(input: PromptInput): string[] {
   }
   if (input.hardenWsl) {
     parts.push('WSL interop hardening is active for sandboxed commands: the Windows drives under /mnt and the /run/WSL interop sockets are hidden, so Windows executables (cmd.exe and the like) cannot be launched from inside the sandbox. This is the Linux analog of the macOS broker hardening. Turn off WSL interop hardening in plugin settings if a task must use Windows interop from inside the sandbox.')
+  }
+  if (input.hardenSignals) {
+    parts.push('Signal hardening is active for sandboxed commands: a command can signal only processes inside its own sandbox, so kill and pkill cannot stop anything that runs outside it (the user\'s apps, other sessions, host daemons). Those attempts fail with "Operation not permitted" rather than being silently ignored, and this is a kernel-level boundary, not a check on the command text. Signals to the command\'s own children still work, so job control and cleanup are unaffected. Turn off signal hardening in plugin settings if a task must manage a host process from inside the sandbox.')
   }
   return parts
 }

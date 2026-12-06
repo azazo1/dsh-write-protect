@@ -3,9 +3,10 @@
  * 注册一个 "写入权限" tab.
  *
  * 表单绑定 Host 的 policy 条目 (`dsh-write-protect-policy`), 它承载 patterns,
- * writablePatterns, hardenBroker, hardenWsl, readonlyFileName, maxReadOnlyEntries, maxGrants,
- * allowWritableRequests, watchProtectedPaths 与 watch 的两个间隔字段; 保存的值写进 profile
- * 的 patch 层并实时生效. `mode` 与 `workspaceRoot` 属于部署级字段, 仍只在 patch 层配置.
+ * writablePatterns, hardenBroker, hardenWsl, hardenSignals, readonlyFileName,
+ * maxReadOnlyEntries, maxGrants, allowWritableRequests, watchProtectedPaths 与 watch
+ * 的两个间隔字段; 保存的值写进 profile 的 patch 层并实时生效. `mode` 与
+ * `workspaceRoot` 属于部署级字段, 仍只在 patch 层配置.
  *
  * 会话区那个 tab 走 `conversation.view` 列表槽 (与官方的 "对话" / "轨迹" 并列, 因此
  * 排在与它们同一段 order 上), 内容是本会话的可写授权: 逐条撤回, 以及手动加临时

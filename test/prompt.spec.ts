@@ -16,6 +16,7 @@ function input(platform: NodeJS.Platform, overrides: Partial<PromptInput> = {}):
     sessionGrants: ['/ws/src'],
     allowWritableRequests: true,
     hardenWsl: false,
+    hardenSignals: false,
     ...overrides,
   }
 }
@@ -62,6 +63,7 @@ describe('writeProtectPromptLines 的平台差异', () => {
       sessionGrants: [],
       allowWritableRequests: false,
       hardenWsl: false,
+      hardenSignals: false,
     })
     expect(lines).toEqual(['Extra write access is not granted by this deployment: do not ask for it.'])
   })

@@ -11,6 +11,7 @@ export declare class WriteProtectSandboxProvider extends LocalSandboxProvider {
   private warnedLandlockOverride;
   private warnedLandlockWsl;
   private warnedLandlockReadDeny;
+  private warnedLandlockSignals;
   /**
    * 按官方结果包装 argv 后叠加额外可写根, 保护路径, 读拒绝路径, 本会话授权,
    * broker 逃逸加固与 WSL 互操作加固. Seatbelt 在两种模式下都要加固: `read-only`
@@ -65,6 +66,12 @@ export declare class WriteProtectSandboxProvider extends LocalSandboxProvider {
   private shouldHardenWsl;
   /** 在 `--` 之前插入 WSL 互操作加固参数 (tmpfs `/mnt` 等). */
   private withWslHarden;
+  /**
+   * bwrap: 保证 argv 里带 `--unshare-pid`. 私有 PID 命名空间是 Linux 上信号隔离的
+   * 唯一机制 —— 沙箱内的 PID 只在该命名空间解析, `kill` / `pkill` 因此打不到宿主
+   * 进程 (官方当前的 profile 已经带这条, 这里补齐是为了不把保证寄托在官方写法上).
+   */
+  private withSignalIsolation;
   /** 在 `--` 之前插入一组 profile 参数. */
   private insertBeforeSeparator;
   /**
@@ -122,6 +129,11 @@ export declare class WriteProtectSandboxProvider extends LocalSandboxProvider {
   private warnLandlockWsl;
   /** bwrap 无法挂载的缺失保护旁路: 告警, write/edit 侧仍然按授权放行. */
   private warnMissingOverride;
+  /**
+   * Landlock 没有 PID 命名空间, 表达不了信号隔离: 只告警一次, 命令按官方 profile
+   * 跑 (那个 runner 下沙箱内的 kill / pkill 仍能作用于宿主进程).
+   */
+  private warnLandlockSignals;
   /**
    * Landlock 是纯 allow-list, 父目录一旦放行读, 其中的子树就挖不掉: 读拒绝在
    * 这个 runner 上无法表达, 只告警一次 (工具侧围栏照常生效).

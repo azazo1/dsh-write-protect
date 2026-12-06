@@ -1,7 +1,7 @@
 // seatbelt.ts: SBPL 形式的拼接与 broker 加固常量.
 
 import { describe, expect, it } from 'vitest'
-import { SEATBELT_BROKER_DENIALS, appendSeatbeltForms, sbplString, seatbeltRegexDenials } from '../src/seatbelt.ts'
+import { SEATBELT_BROKER_DENIALS, SEATBELT_SIGNAL_DENIALS, appendSeatbeltForms, sbplString, seatbeltRegexDenials } from '../src/seatbelt.ts'
 
 describe('sbplString', () => {
   it('转义反斜杠与双引号', () => {
@@ -32,6 +32,19 @@ describe('SEATBELT_BROKER_DENIALS', () => {
   it('每条都是完整的 deny 形式', () => {
     expect(SEATBELT_BROKER_DENIALS.length).toBeGreaterThan(0)
     for (const form of SEATBELT_BROKER_DENIALS) expect(form.startsWith('(deny ')).toBe(true)
+  })
+})
+
+describe('SEATBELT_SIGNAL_DENIALS', () => {
+  it('先整体拒绝信号, 再放行同一沙箱内的目标', () => {
+    expect(SEATBELT_SIGNAL_DENIALS).toEqual(['(deny signal)', '(allow signal (target same-sandbox))'])
+  })
+
+  it('放行形式排在拒绝之后: last-match-wins 才留得下沙箱内的 job control', () => {
+    const denyAt = SEATBELT_SIGNAL_DENIALS.indexOf('(deny signal)')
+    const allowAt = SEATBELT_SIGNAL_DENIALS.findIndex(form => form.startsWith('(allow signal'))
+    expect(denyAt).toBeGreaterThan(-1)
+    expect(allowAt).toBeGreaterThan(denyAt)
   })
 })
 

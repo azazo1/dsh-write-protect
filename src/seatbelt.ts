@@ -126,6 +126,27 @@ export const SEATBELT_BROKER_DENIALS: readonly string[] = [
 ]
 
 /**
+ * 追加到 Seatbelt profile 末尾的信号限制形式: 沙箱内的命令只能给**同一沙箱内**的
+ * 进程发信号, 打向沙箱外进程的 kill / pkill 会被内核拒绝.
+ *
+ * 为什么需要它: 官方 profile 是 `(allow default)`, 信号全开, 一条 `pkill -f node`
+ * 就能终止宿主上用户自己的进程 —— `deny file-write*` 管不到这类效果, 而这类误伤
+ * 在模型驱动的会话里代价很高 (编辑器, 浏览器, adb server, 各类 daemon). 系统自带
+ * 的 `application.sb` 用的正是 `(allow signal (target same-sandbox))` 这一形式.
+ *
+ * 顺序: `(deny signal)` 必须排在 `(allow signal (target same-sandbox))` 之前,
+ * 两者都要排在官方 `(allow default)` 之后 (last-match-wins).
+ *
+ * 影响面是收紧而非破坏: shell 的 job control, `timeout` 杀自己的子进程, 脚本清理
+ * 都在同一沙箱内, 照常可用; 沙箱外的 harness 终止这条命令本身也不受限 —— Seatbelt
+ * 约束的是沙箱内进程能做什么, 不是能对它做什么.
+ */
+export const SEATBELT_SIGNAL_DENIALS: readonly string[] = [
+  '(deny signal)',
+  '(allow signal (target same-sandbox))',
+]
+
+/**
  * 把一组 SBPL 形式追加到 `-p` 之后的 profile 文本末尾.
  * @param argv - 官方 provider 返回的沙箱 argv (profile 位于 `-p` 的下一个位置).
  * @param forms - 要追加的 SBPL 形式, 空数组时原样返回.

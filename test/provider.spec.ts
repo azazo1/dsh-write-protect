@@ -248,6 +248,63 @@ describe('WriteProtectSandboxProvider.confine', () => {
     expect(argv[argv.indexOf('-p') + 1]).toContain('(deny appleevent-send)')
   })
 
+  it('Seatbelt: 默认把信号限制在同一沙箱内, 且排在 broker 尾巴之前', async () => {
+    const sandbox = await setup({}, SEATBELT_INTERNALS)
+    const argv = (await sandbox.confine(['true'], ww('/ws', []))).argv
+    const profile = argv[argv.indexOf('-p') + 1]!
+    const denyAt = profile.lastIndexOf('(deny signal)')
+    const allowAt = profile.lastIndexOf('(allow signal (target same-sandbox))')
+    expect(denyAt).toBeGreaterThan(-1)
+    // 只有 allow 排在 deny 之后, 沙箱内的 job control 才留得下来.
+    expect(allowAt).toBeGreaterThan(denyAt)
+    // broker 拒绝形式仍要留在 profile 末尾 (另有一组 last-match-wins 要求).
+    expect(profile.endsWith(BROKER_TAIL)).toBe(true)
+    expect(allowAt).toBeLessThan(profile.lastIndexOf('(deny appleevent-send)'))
+  })
+
+  it('Seatbelt: hardenSignals 为 false 时信号形式整组不出现, 其余加固照旧', async () => {
+    const sandbox = await setup({}, SEATBELT_INTERNALS)
+    const result = await sandbox.confine(['true'], { ...ww('/ws', ['/ws/gitdir']), hardenSignals: false })
+    const profile = result.argv[result.argv.indexOf('-p') + 1]!
+    expect(profile).not.toContain('(deny signal)')
+    expect(profile).not.toContain('same-sandbox')
+    expect(profile).toContain('(deny file-write* (subpath "/ws/gitdir"))')
+    expect(profile.endsWith(BROKER_TAIL)).toBe(true)
+  })
+
+  it('Seatbelt: read-only 下同样限制信号', async () => {
+    const sandbox = await setup({}, SEATBELT_INTERNALS)
+    const argv = (await sandbox.confine(['true'], { mode: 'read-only', workspaceRoot: '/ws' })).argv
+    expect(argv[argv.indexOf('-p') + 1]).toContain('(allow signal (target same-sandbox))')
+  })
+
+  it('bwrap: 信号隔离由私有 PID 命名空间保证, 不追加 SBPL 形式', async () => {
+    const sandbox = await setup({}, BWRAP_INTERNALS)
+    const argv = (await sandbox.confine(['true'], ww(realWs, []))).argv
+    expect(argv.join(' ')).not.toContain('same-sandbox')
+    expect(argv).toContain('--unshare-pid')
+    // --unshare-pid 必须留在 `--` 之前, 否则会变成被执行命令的参数.
+    expect(argv.indexOf('--unshare-pid')).toBeLessThan(argv.indexOf('--'))
+  })
+
+  it('bwrap: hardenSignals 为 false 时不补 --unshare-pid (官方仍自带时保持原样)', async () => {
+    const sandbox = await setup({}, BWRAP_INTERNALS)
+    const on = (await sandbox.confine(['true'], ww(realWs, []))).argv
+    const off = (await sandbox.confine(['true'], { ...ww(realWs, []), hardenSignals: false })).argv
+    // 官方 profile 自带这条参数, 所以关掉开关后 argv 与开启时一致; 关键在于本插件
+    // 不再主动补齐, 行为交回官方 profile.
+    expect(off.filter(arg => arg === '--unshare-pid')).toHaveLength(1)
+    expect(on.filter(arg => arg === '--unshare-pid')).toHaveLength(1)
+  })
+
+  it('Landlock: 无法表达信号隔离, argv 原样不动', async () => {
+    const sandbox = await setup({}, LANDLOCK_INTERNALS)
+    const baseline = await sandbox.confine(['true'], ww(realWs, []))
+    const withSignals = await sandbox.confine(['true'], { ...ww(realWs, []), hardenSignals: true })
+    expect(withSignals.argv).toEqual(baseline.argv)
+    expect(withSignals.argv.join(' ')).not.toContain('--unshare-pid')
+  })
+
   it('Seatbelt: 本会话旁路的 allow 排在保护 deny 之后', async () => {
     const sandbox = await setup({}, SEATBELT_INTERNALS)
     const result = await sandbox.confine(['true'], ww('/ws', ['/ws/granted'], [], ['/ws/granted/inner']))

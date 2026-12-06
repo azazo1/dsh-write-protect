@@ -22,6 +22,9 @@ export const HARDEN_BROKER_FIELD = 'hardenBroker'
 /** settings namespace 的 WSL 互操作加固开关字段名. */
 export const HARDEN_WSL_FIELD = 'hardenWsl'
 
+/** settings namespace 的进程信号限制开关字段名. */
+export const HARDEN_SIGNALS_FIELD = 'hardenSignals'
+
 /** settings namespace 的工作区只读规则文件名 (单值, 空串即关闭识别). */
 export const READONLY_FILE_FIELD = 'readonlyFileName'
 
@@ -58,6 +61,16 @@ export const DEFAULT_HARDEN_BROKER = true
  * 盘或跑 Windows 程序时才在设置页关掉.
  */
 export const DEFAULT_HARDEN_WSL = true
+
+/**
+ * 进程信号限制的默认值: 开启. 官方 macOS profile 是 `(allow default)`, 沙箱内
+ * 一条 `pkill -f ...` 就能终止宿主上用户自己的进程 (编辑器, 浏览器, 各种 daemon),
+ * 而 `deny file-write*` 管不到这类效果; Linux 上则由 bwrap 的私有 PID 命名空间
+ * 达到同一效果, 本插件负责确保那条参数在. 限制只收紧不放宽: 沙箱内进程之间照常
+ * 互相发信号, 只有打向沙箱外进程的会被拒绝. 确实需要从沙箱内管理宿主进程时
+ * 在设置页关掉.
+ */
+export const DEFAULT_HARDEN_SIGNALS = true
 
 /**
  * 保护路径的唯一默认来源: patch 配置 `readOnlyPaths` 的 schema 默认值与
@@ -288,5 +301,12 @@ declare module '@deepseek-ai/dsh-sandbox' {
      * 即使为 true 也不改 argv.
      */
     hardenWsl?: boolean
+    /**
+     * 是否把命令侧的信号限制在同一沙箱内. macOS 追加 Seatbelt 的 `(deny signal)`
+     * 形式, Linux 确保 bwrap argv 带 `--unshare-pid`. 缺省视为开启; 只有设置页或
+     * 部署配置显式关掉时才为 false, 此时沙箱内的 kill / pkill 与官方 profile 一样
+     * 能作用于宿主上的任意进程.
+     */
+    hardenSignals?: boolean
   }
 }

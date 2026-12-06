@@ -8,7 +8,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import { SettingsForm, SettingsValueField } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import {
-  ALLOW_REQUESTS_FIELD, HARDEN_BROKER_FIELD, HARDEN_WSL_FIELD, MAX_GRANTS_FIELD,
+  ALLOW_REQUESTS_FIELD, HARDEN_BROKER_FIELD, HARDEN_SIGNALS_FIELD, HARDEN_WSL_FIELD, MAX_GRANTS_FIELD,
   MAX_READONLY_ENTRIES_FIELD, PATTERNS_FIELD, READONLY_FILE_FIELD, READ_DENY_FIELD, WATCH_FIELD,
   WATCH_TTL_MAX_FIELD, WATCH_TTL_MIN_FIELD, WRITABLE_FIELD,
 } from '../constants.ts'
@@ -42,7 +42,7 @@ const FORM_LABELS = {
 export function WriteProtectSettingsCard(props: WriteProtectSettingsCardProps) {
   const state = props.useWriteProtectCard(snapshot => snapshot)
   if (props.view === 'summary') {
-    return '保护工作区里不该被写入的路径, 挡掉不该被读到的路径: 保护路径, 读拒绝路径, 可写根, 只读规则文件与会话授权.'
+    return '保护工作区里不该被写入的路径, 挡掉不该被读到的路径: 保护路径, 读拒绝路径, 可写根, 只读规则文件与会话授权; 并把沙箱内命令的进程信号限制在它自己的沙箱里.'
   }
   const disabled = !state.writable
 
@@ -167,6 +167,13 @@ export function WriteProtectSettingsCard(props: WriteProtectSettingsCardProps) {
         '在 bwrap 里藏掉 /mnt 与 /run/WSL, 挡住沙箱内启动 Windows 程序这条逃逸通道; 只收紧不放宽, 仅 WSL 生效. 需要从沙箱内读 Windows 盘或跑 Windows 程序时关掉.',
         HARDEN_WSL_FIELD,
         state.hardenWsl,
+      )}
+      {switchField(
+        'plugin-config-write-protect-harden-signals',
+        '进程信号限制',
+        '让沙箱内的命令只能给同一沙箱内的进程发信号: kill / pkill 打不到宿主上你自己的进程. macOS 走 Seatbelt, Linux 走 bwrap 的私有 PID 命名空间; 只收紧不放宽.',
+        HARDEN_SIGNALS_FIELD,
+        state.hardenSignals,
       )}
       {switchField(
         'plugin-config-write-protect-requests',

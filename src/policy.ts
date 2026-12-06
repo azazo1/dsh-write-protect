@@ -36,6 +36,7 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 import {
   DEFAULT_ALLOW_REQUESTS,
   DEFAULT_HARDEN_BROKER,
+  DEFAULT_HARDEN_SIGNALS,
   DEFAULT_HARDEN_WSL,
   DEFAULT_MAX_GRANTS,
   DEFAULT_MAX_READONLY_ENTRIES,
@@ -104,6 +105,11 @@ export interface Config {
    * 用户在设置页拨动开关后该值不再生效. 非 WSL 宿主上即使开启也不改 argv.
    */
   hardenWsl?: boolean | Volatile<boolean>
+  /**
+   * 进程信号限制的部署 base, 缺省开启 (见 `DEFAULT_HARDEN_SIGNALS`): 沙箱内的
+   * kill / pkill 只能作用于同一沙箱内的进程. 用户在设置页拨动开关后该值不再生效.
+   */
+  hardenSignals?: boolean | Volatile<boolean>
   /**
    * 工作区只读规则文件名部署 base, 缺省 `.readonly` (见
    * `DEFAULT_READONLY_FILE_NAME`): 工作区根下的这份文件按 gitignore 语义解析,
@@ -216,6 +222,7 @@ export class WriteProtectPolicyService extends SandboxPolicyService {
     readDenyPatterns: z.string().volatile(),
     hardenBroker: z.boolean().default(DEFAULT_HARDEN_BROKER).volatile(),
     hardenWsl: z.boolean().default(DEFAULT_HARDEN_WSL).volatile(),
+    hardenSignals: z.boolean().default(DEFAULT_HARDEN_SIGNALS).volatile(),
     readonlyFileName: z.string().default(DEFAULT_READONLY_FILE_NAME).volatile(),
     maxReadOnlyEntries: z.number().default(DEFAULT_MAX_READONLY_ENTRIES).volatile(),
     maxGrants: z.number().default(DEFAULT_MAX_GRANTS).volatile(),
@@ -318,6 +325,9 @@ export class WriteProtectPolicyService extends SandboxPolicyService {
             sessionGrants: policy.sessionGrantPaths ?? [],
             allowWritableRequests: this.currentLimits().allowWritableRequests,
             hardenWsl: this.currentHardenWsl() && isWslHost(),
+            // 信号限制在 macOS 由 Seatbelt 追加, 在 Linux 由 bwrap 的私有 PID
+            // 命名空间保证; Windows 没有命令沙箱围栏, 不说明.
+            hardenSignals: process.platform !== 'win32' && this.currentHardenSignals(),
           })
           return parts.join(' ')
         },
@@ -428,6 +438,11 @@ export class WriteProtectPolicyService extends SandboxPolicyService {
   /** 当前生效的 WSL 互操作加固开关: 用户拨动过设置页开关则以其为准, 否则走部署 base. */
   private currentHardenWsl(): boolean {
     return currentConfigValue(this.config.hardenWsl, DEFAULT_HARDEN_WSL)
+  }
+
+  /** 当前生效的进程信号限制开关: 用户拨动过设置页开关则以其为准, 否则走部署 base. */
+  private currentHardenSignals(): boolean {
+    return currentConfigValue(this.config.hardenSignals, DEFAULT_HARDEN_SIGNALS)
   }
 
   /** 当前生效的规则文件名 (空串即关闭识别). */
@@ -725,6 +740,7 @@ export class WriteProtectPolicyService extends SandboxPolicyService {
     policy.rulesFilePath = root === undefined ? undefined : this.rulesFilePath(root)
     policy.hardenBroker = this.currentHardenBroker()
     policy.hardenWsl = this.currentHardenWsl()
+    policy.hardenSignals = this.currentHardenSignals()
     if (sessionId !== undefined && root !== undefined) this.rememberSession(sessionId, root)
     return policy
   }
@@ -760,6 +776,7 @@ export class WriteProtectPolicyService extends SandboxPolicyService {
       rulesFilePath: workspaceRoot === undefined ? undefined : this.rulesFilePath(workspaceRoot),
       hardenBroker: this.currentHardenBroker(),
       hardenWsl: this.currentHardenWsl(),
+      hardenSignals: this.currentHardenSignals(),
     }
   }
 }

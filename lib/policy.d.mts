@@ -159,6 +159,13 @@ declare module '@deepseek-ai/dsh-sandbox' {
      * 即使为 true 也不改 argv.
      */
     hardenWsl?: boolean;
+    /**
+     * 是否把命令侧的信号限制在同一沙箱内. macOS 追加 Seatbelt 的 `(deny signal)`
+     * 形式, Linux 确保 bwrap argv 带 `--unshare-pid`. 缺省视为开启; 只有设置页或
+     * 部署配置显式关掉时才为 false, 此时沙箱内的 kill / pkill 与官方 profile 一样
+     * 能作用于宿主上的任意进程.
+     */
+    hardenSignals?: boolean;
   }
 }
 //#endregion
@@ -270,6 +277,11 @@ export interface Config {
    */
   hardenWsl?: boolean | Volatile<boolean>;
   /**
+   * 进程信号限制的部署 base, 缺省开启 (见 `DEFAULT_HARDEN_SIGNALS`): 沙箱内的
+   * kill / pkill 只能作用于同一沙箱内的进程. 用户在设置页拨动开关后该值不再生效.
+   */
+  hardenSignals?: boolean | Volatile<boolean>;
+  /**
    * 工作区只读规则文件名部署 base, 缺省 `.readonly` (见
    * `DEFAULT_READONLY_FILE_NAME`): 工作区根下的这份文件按 gitignore 语义解析,
    * 逐行追加在设置页文本之后; 空串表示关闭该识别. 用户保存过
@@ -351,6 +363,7 @@ export declare class WriteProtectPolicyService extends SandboxPolicyService {
     readDenyPatterns: z<string, string, "volatile">;
     hardenBroker: z<boolean, boolean, "volatile-defined">;
     hardenWsl: z<boolean, boolean, "volatile-defined">;
+    hardenSignals: z<boolean, boolean, "volatile-defined">;
     readonlyFileName: z<string, string, "volatile-defined">;
     maxReadOnlyEntries: z<number, number, "volatile-defined">;
     maxGrants: z<number, number, "volatile-defined">;
@@ -369,6 +382,7 @@ export declare class WriteProtectPolicyService extends SandboxPolicyService {
     readDenyPatterns: z<string, string, "volatile">;
     hardenBroker: z<boolean, boolean, "volatile-defined">;
     hardenWsl: z<boolean, boolean, "volatile-defined">;
+    hardenSignals: z<boolean, boolean, "volatile-defined">;
     readonlyFileName: z<string, string, "volatile-defined">;
     maxReadOnlyEntries: z<number, number, "volatile-defined">;
     maxGrants: z<number, number, "volatile-defined">;
@@ -425,6 +439,8 @@ export declare class WriteProtectPolicyService extends SandboxPolicyService {
   private currentHardenBroker;
   /** 当前生效的 WSL 互操作加固开关: 用户拨动过设置页开关则以其为准, 否则走部署 base. */
   private currentHardenWsl;
+  /** 当前生效的进程信号限制开关: 用户拨动过设置页开关则以其为准, 否则走部署 base. */
+  private currentHardenSignals;
   /** 当前生效的规则文件名 (空串即关闭识别). */
   currentReadonlyFileName(): string;
   /**

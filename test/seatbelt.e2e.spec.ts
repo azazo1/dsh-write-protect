@@ -3,7 +3,7 @@
 // 仅在 macOS 上运行 (sandbox-exec 是 darwin 链的唯一 runner).
 // 嵌套沙箱 (外层已有 Seatbelt 限制) 中运行时, 外层拒绝的操作内层无权放行, "允许写入" 用例可能失败且拒绝用例可能空泛通过 - 内核级断言只在普通终端或 CI 有意义, 属环境限制不再细究.
 
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -85,9 +85,9 @@ describe.skipIf(process.platform !== 'darwin')('Seatbelt 真实执法 (darwin)',
     return (await sandbox.confine(argv, policy)).argv
   }
 
-  function run(argv: string[]): { status: number | null; stderr: string } {
+  function run(argv: string[]): { status: number | null, stdout: string, stderr: string } {
     const spawned = spawnSync(argv[0]!, argv.slice(1), { encoding: 'utf8' })
-    return { status: spawned.status, stderr: spawned.stderr ?? '' }
+    return { status: spawned.status, stdout: spawned.stdout ?? '', stderr: spawned.stderr ?? '' }
   }
 
   it('保护路径内的写入被 Seatbelt 拒绝', async () => {
@@ -181,8 +181,50 @@ describe.skipIf(process.platform !== 'darwin')('Seatbelt 真实执法 (darwin)',
     expect(await waitForMarker(escapeMarker, 3000)).toBe(false)
   })
 
+  it.skipIf(nestedSandbox)('沙箱内的命令不能给沙箱外的进程发信号', async () => {
+    const victim = spawn('sleep', ['30'], { stdio: 'ignore' })
+    try {
+      const argv = await confine(
+        { mode: 'workspace-write', workspaceRoot: ws },
+        ['/bin/kill', '-TERM', String(victim.pid)],
+      )
+      const result = run(argv)
+      expect(result.status).not.toBe(0)
+      expect(result.stderr.toLowerCase()).toContain('operation not permitted')
+      // 信号确实没有送达: 那个进程还在跑.
+      expect(victim.exitCode).toBeNull()
+    } finally {
+      victim.kill('SIGKILL')
+    }
+  })
+
+  it.skipIf(nestedSandbox)('hardenSignals 为 false 时沙箱内能给沙箱外的进程发信号', async () => {
+    const victim = spawn('sleep', ['30'], { stdio: 'ignore' })
+    try {
+      const argv = await confine(
+        { mode: 'workspace-write', workspaceRoot: ws, hardenSignals: false },
+        ['/bin/kill', '-TERM', String(victim.pid)],
+      )
+      expect(run(argv).status).toBe(0)
+    } finally {
+      victim.kill('SIGKILL')
+    }
+  })
+
+  it.skipIf(nestedSandbox)('沙箱内的命令仍能给自己的子进程发信号 (job control 不受影响)', async () => {
+    const argv = await confine(
+      { mode: 'workspace-write', workspaceRoot: ws },
+      ['sh', '-c', 'sleep 30 & c=$!; if kill -TERM "$c"; then echo SIGNAL_OK; else echo SIGNAL_FAIL; fi'],
+    )
+    const result = run(argv)
+    expect(result.stdout).toContain('SIGNAL_OK')
+  })
+
   it('开关关闭时 Seatbelt argv 与官方 provider 完全一致', async () => {
-    const off = await confine({ mode: 'workspace-write', workspaceRoot: ws, hardenBroker: false }, ['true'])
+    const off = await confine(
+      { mode: 'workspace-write', workspaceRoot: ws, hardenBroker: false, hardenSignals: false },
+      ['true'],
+    )
     const stock = await stockConfine({ mode: 'workspace-write', workspaceRoot: ws }, ['true'])
     expect(off).toEqual(stock)
   })
