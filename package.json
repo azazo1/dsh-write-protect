@@ -1,6 +1,6 @@
 {
   "name": "dsh-write-protect",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "DSH sandbox extension: keep declared workspace subpaths (e.g. .git) read-only, honor a read-only rules file at the workspace root, grant extra writable roots under workspace-write, deny reads of declared paths, confine process signals to the command's own sandbox (macOS Seatbelt / Linux bwrap PID namespace), and let the model request session-scoped write access; enforced for sandboxed CLI commands and the write/edit tools. 为 DSH 沙箱增加工作区子路径只读保护 (例如 .git), 支持工作区根下的只读规则文件, 可在 workspace-write 下声明额外可写根, 可声明读拒绝路径, 并把沙箱内命令的进程信号限制在自己的沙箱里 (macOS Seatbelt 与 Linux bwrap 的私有 PID 命名空间), 还允许模型申请本会话的可写授权; 命令沙箱与 write/edit 工具都生效.",
   "type": "module",
   "main": "./lib/policy.mjs",
