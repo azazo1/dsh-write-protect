@@ -6,7 +6,7 @@
 
 write / edit 工具在所有平台都会挡住保护路径, 并放行额外可写根. bash 等命令在 Linux / macOS 上同样生效; Windows 上 bash / pwsh 既挡不住 `.git`, 也拿不到额外可写根. 读取默认不受影响, 只有配了读拒绝路径才会被挡 (见 "读拒绝路径" 一节).
 
-官方沙箱只有 "整个工作区可写" 和 "全只读" 两档, 管不到工作区内部的某一段, 也不能把工作区外的个别目录并进 allow-list; Codex 一类实现默认会保护 `.git`, 本插件补这一块.
+DSH 原生沙箱已支持额外可写目录. 本插件在这些目录和工作区内增加子路径保护, 也覆盖字节写入, 补丁, 删除和移动. 移动会分别检查源和目标. 规则只作用于本机, 不会同步到远程执行主机.
 
 在 Linux 与 macOS 上还顺带堵掉越出文件系统的影响: 沙箱内的命令只能给同一沙箱内的进程发信号 (所以 `pkill` 打不到宿主上你自己的进程); macOS 上另外经不了 LaunchServices 把命令交给 launchd 在沙箱外跑.
 
@@ -34,7 +34,7 @@ dsh plugin --profile web add https://github.com/azazo1/dsh-write-protect/release
 
 安装后会接管沙箱策略, write / edit 围栏与读拒绝的工具层围栏, Linux / macOS 上还会接管命令沙箱. 改配置即时生效, 不用重启 `dsh web`. web 与 desktop 两个 profile 跑的是同一套 Web 应用, 桌面端只是多起一个 Host 子进程并给 `<html>` 打上平台标记, 所以同一份包在两边通用, 不需要分别构建.
 
-引擎版本线要求 `@deepseek-ai/dsh-*` 不低于 `0.2.0-rc.1`, 且仍在 `0.2.x` 上 (peerDependencies 与 devDependencies 都写作 `>=0.2.0-rc.1 <0.3.0`). 已在 `0.2.0-rc.2` 上日常验证. 官方 `SandboxProvider.confine()` 自 `0.1.6-alpha.1` 起改为异步 (`Promise<ConfinedArgv>` 加 `signal` 参数), 插件配置自 `0.1.7` 起走 volatile Config (插件页的配置卡片经 configForms 读写); 本插件的覆写与配置面都按这条线走. 仍在 `0.1.7` 引擎线上的部署请继续用 v0.2.0, 更早的部署请继续用 v0.1.1.
+当前源码面向 DSH `^0.3.0-rc.1`, 开发依赖固定在 `0.3.0-rc.1`. Web 客户端使用 DSH 提供的 React 19.
 
 ## 配置
 

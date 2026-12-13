@@ -55,15 +55,6 @@ export type RevokeOutcome =
   | { readonly ok: true, readonly record: GrantRecord, readonly removed: Grant }
   | { readonly ok: false, readonly reason: string }
 
-/**
- * 工具执行上下文里用到的会话形状 (只用到 id 与 header.cwd). `ToolRunContext` 上的
- * `agent` 由 agent loop 注入, 这里按结构取用; 交给官方审批服务时仍用 `exec.agent`
- * 本身 (官方 `Agent` 类型), 不从这份结构里转.
- */
-interface ToolAgent {
-  readonly session: { readonly id: string, readonly header?: { readonly cwd?: string } }
-}
-
 /** policy service 提供给本模块的最小接口 (避免模块间直接持类). */
 export interface GrantPolicyHost {
   /**
@@ -73,14 +64,8 @@ export interface GrantPolicyHost {
    * @param cwd - 会话日志里的 cwd, 供会话尚未被 resolve 过时定位工作区根.
    */
   workspaceRootOfSession(sessionId: string, cwd?: string): string | undefined
-  /**
-   * 解析一次调用的 policy. 授权按会话 id 生效, 与 policy service 内部读会话的
-   * 方式一致, 因此这里传 id 而不是会话对象.
-   * @param sessionId - 调用所属会话, 缺省表示无会话调用.
-   * @param cwd - 会话日志里的 cwd, 供会话尚未被 resolve 过时定位工作区根; 不给且
-   *   该会话也没被记住时保护清单为空 (不回退部署根).
-   */
-  resolve(sessionId?: string, cwd?: string): SandboxExecutionPolicy
+  /** 由真实的会话解析本次策略, 保留目录变化, 模式和原生临时可写根. */
+  resolve(session: NonNullable<ToolRunContext['agent']>['session']): SandboxExecutionPolicy
   /**
    * 目标是否落在当前生效的保护范围内, 命中时返回那条模式原文 (未命中为
    * undefined). 判定与 write / edit 围栏同源: 都按生效文本逐路径匹配, 因此不受
@@ -302,24 +287,19 @@ async function requestAccess(
   justification: string,
   exec: ToolRunContext,
 ): Promise<RequestResult> {
-  const agent = (exec as ToolRunContext & { agent?: ToolAgent }).agent
-  const sessionId = agent?.session.id
-  if (sessionId === undefined) throw new Error('request_writable_path needs a session to attach the grant to')
-  // 会话 cwd 一起交给 policy: 会话还没被 resolve 过时靠它定位工作区根. 两处都不
-  // 提供根时按"判不了"处理, 不回退部署根 (那可能是一次几十秒的同步扫盘).
-  const sessionCwd = agent?.session.header?.cwd
-  const workspaceRoot = host.workspaceRootOfSession(sessionId, sessionCwd)
+  const session = exec.agent?.session
+  if (session === undefined) throw new Error('request_writable_path needs a session to attach the grant to')
+  const sessionId = session.id
+  // resolve 会同步记录本次会话工作区, 没有会话目录时不借用部署根.
+  const policy = host.resolve(session)
+  const workspaceRoot = host.workspaceRootOfSession(sessionId)
   if (workspaceRoot === undefined) {
     throw new Error(`request_writable_path cannot judge write protection: session "${sessionId}" has no workspace root (its log has no cwd and no earlier policy resolution recorded one); do not retry this tool for this session`)
   }
-  const policy = host.resolve(sessionId, sessionCwd)
 
   // 只读规则文件本身不接受申请: 它自己就是规则来源, 放宽它等于让写入方改写规则.
   // 用户要改规则就改设置页的文件名, 或者在 DSH 之外编辑那份文件.
   const rulesFile = host.rulesFilePath(workspaceRoot)
-  if (rulesFile !== undefined && canonicalPath(rawPath) === rulesFile) {
-    throw new Error(`request_writable_path rejected: "${rawPath}" is the workspace write-protect rules file, which is read-only by design and cannot be granted`)
-  }
 
   // 目标路径按"额外可写根那套字面路径规则"解析: 相对条目先相对会话工作区根定死,
   // 再 canonical 化; 工作区内的条目照样给出路径 (这里恰恰要受理它们), 只有其余
@@ -334,6 +314,9 @@ async function requestAccess(
     throw new Error(`request_writable_path rejected: "${rawPath}" has no target path; give an absolute path, or one relative to the session workspace`)
   }
   const target = resolution.path
+  if (rulesFile !== undefined && canonicalPath(target) === rulesFile) {
+    throw new Error(`request_writable_path rejected: "${rawPath}" is the workspace write-protect rules file, which is read-only by design and cannot be granted`)
+  }
 
   // 工作区内的路径: 判定它是否落在当前生效的保护路径之下. 设置页文本与规则文件
   // 都只是"当前的保护范围", 不构成不可申请的白名单: 用户可以整段保护工作区
@@ -354,7 +337,7 @@ async function requestAccess(
         }
       }
     }
-    const hit = host.protectedPatternFor(sessionId, sessionCwd, target)
+    const hit = host.protectedPatternFor(sessionId, workspaceRoot, target)
     if (hit === undefined) {
       return {
         path: target,

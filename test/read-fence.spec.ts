@@ -71,6 +71,14 @@ describe('ReadFence 派发前判定', () => {
     expect(decision.kind).toBe('deny')
   })
 
+  it('会话切换目录后相对路径按当前本地根判定, 不解析远端路径', async () => {
+    const fence = fenceFor(readDenied({ readDenyPatterns: '/secret' }))
+    const local = exec('read', { file_path: 'secret/token.txt' }, join(ws, 'previous'))
+    expect((await fence.preExecute(local, allow)).kind).toBe('deny')
+    const remote = { ...local, host: { id: 'remote' } } as ToolExecution
+    expect((await fence.preExecute(remote, allow)).kind).toBe('allow')
+  })
+
   it('读拒绝范围之外的路径照常放行', async () => {
     const fence = fenceFor(readDenied())
     expect(await fence.preExecute(exec('read', { file_path: openFile }), allow)).toEqual({ kind: 'allow' })

@@ -86,22 +86,21 @@ async function setup(config: Partial<Config> = {}): Promise<{
     watchTtlMaxMs: ref<number>(WATCH_TTL_MAX_FIELD),
   }
   // 投影替身要带 stateOf: 提示词组装会经 resolve() 读沙箱模式覆盖.
-  ctx.provide('sessionProjections', { register: () => {}, stateOf: () => undefined })
-  let text = ''
+  ctx.provide('sessionProjections', { register: async () => ({ stateOf: () => null }) })
+  let promptText = () => ''
   ctx.provide('systemPrompt', {
-    context: (entry: { text: (context: unknown) => string }) => {
-      text = entry.text({ agent: { session: { id: 'session-1', header: { cwd: '/ws' } } } })
+    context: (entry: { name: string, text: (context: unknown) => string }) => {
+      if (entry.name === 'sandbox:write-protect') promptText = () => entry.text({ agent: { session: sessionStub() } })
     },
     getContextOrder: () => 0,
   })
-  await ctx.plugin({
-    name: 'write-protect-policy-test',
-    apply(inner) {
-      new WriteProtectPolicyService(inner, runtimeConfig as unknown as Config)
-    },
-  })
+  // 用类插件挂载以等待父类 Service.init 注册沙箱模式投影.
+  class TestPolicy extends WriteProtectPolicyService {
+    constructor(inner: Context) { super(inner, runtimeConfig as unknown as Config) }
+  }
+  await ctx.plugin(TestPolicy)
   const policy = (ctx as unknown as { sandboxPolicy: WriteProtectPolicyService }).sandboxPolicy
-  return { policy, settings, promptText: () => text }
+  return { policy, settings, promptText }
 }
 
 describe('WriteProtectPolicyService 的 settings 通道', () => {

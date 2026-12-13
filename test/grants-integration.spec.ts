@@ -32,7 +32,7 @@ async function boot(): Promise<void> {
   handlers = new Map()
   injected = []
   liveSessions = new Set([SESSION_ID])
-  ctx.provide('sessionProjections', { register: () => {}, stateOf: () => undefined })
+  ctx.provide('sessionProjections', { register: async () => ({ stateOf: () => null }) })
   ctx.provide('connection', {
     fetch: {
       register(route: { path: string, fetch: Handler }) {

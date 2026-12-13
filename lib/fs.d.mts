@@ -1,21 +1,30 @@
-import { SandboxExecutionPolicy } from "@deepseek-ai/dsh-sandbox";
-import { SandboxedFileSystem } from "@deepseek-ai/dsh-fs-sandbox";
-import { FsEditOutcome, FsEditRequest, FsTarget, FsVersion, FsWriteIntent, FsWriteOutcome } from "@deepseek-ai/dsh-fs";
+import { SandboxExecutionPolicy, SandboxMode } from "@deepseek-ai/dsh-sandbox";
+import { Config, LocalFileSystem } from "@deepseek-ai/dsh-fs-local";
+import { FsDeleteOutcome, FsEditOutcome, FsEditRequest, FsMoveOutcome, FsTarget, FsVersion, FsWriteBytesOutcome, FsWriteIntent, FsWriteOutcome } from "@deepseek-ai/dsh-fs";
+import { Context } from "@deepseek-ai/cordis";
 //#region src/fs.d.ts
 export declare const name = "dsh-write-protect-fs";
-export declare class WriteProtectFileSystem extends SandboxedFileSystem {
+export declare class WriteProtectFileSystem extends LocalFileSystem {
+  static inject: string[];
+  private readonly defaultMode;
+  constructor(ctx: Context, config: Config);
+  get sandboxMode(): SandboxMode;
   /** 按配置文本缓存的匹配器: 文本是唯一输入, 设置改动换文本即自动失效. */
   private compiledPatterns;
-  /**
-   * 先做本插件的 allow-list 与保护路径检查, 再委托 LocalFileSystem 的原子
-   * 写入. 不调用 SandboxedFileSystem.writeText: 官方 checkedTarget 看不见
-   * `writablePaths`, 额外可写根会被误拒.
-   */
+  /** 六种变更统一执行本地策略, 原子操作和锁由 LocalFileSystem 持有. */
   writeText(target: FsTarget, content: string, expected?: FsWriteIntent, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsWriteOutcome>;
   /** 先做本插件的 allow-list 与保护路径检查, 再委托 LocalFileSystem 的原子编辑. */
   editText(target: FsTarget, edit: FsEditRequest, expected?: {
     version: FsVersion;
   }, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsEditOutcome>;
+  writeBytes(target: FsTarget, data: Uint8Array, expected?: FsWriteIntent, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsWriteBytesOutcome>;
+  patchText(target: FsTarget, hunks: Parameters<LocalFileSystem['patchText']>[1], expected?: {
+    version: FsVersion;
+  }, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsEditOutcome>;
+  deleteFile(target: FsTarget, expected?: {
+    version: FsVersion;
+  }, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsDeleteOutcome>;
+  moveFile(source: FsTarget, destination: FsTarget, options: Parameters<LocalFileSystem['moveFile']>[2], signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsMoveOutcome>;
   /**
    * 按官方模式语义围栏, 再拒绝保护路径. `read-only` 全拒; `workspace-write`
    * 要求目标落在 `writableRoots ∪ writablePaths` 之下, 并检查保护路径;

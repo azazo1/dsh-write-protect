@@ -103,7 +103,7 @@ export class ReadFence {
     for (const name of READ_TOOL_ARGS[exec.name] ?? []) {
       const value = argumentsValue?.[name]
       if (typeof value !== 'string' || value.trim().length === 0) continue
-      const target = this.targetOf(exec, policy, value)
+      const target = this.targetOf(policy, value)
       const hit = await this.deniedPattern(policy, target)
       if (hit !== undefined) return { kind: 'deny', reason: denialReason(target, hit) }
     }
@@ -145,7 +145,7 @@ export class ReadFence {
         kept.push(item)
         continue
       }
-      const target = this.targetOf(exec, policy, display)
+      const target = this.targetOf(policy, display)
       if (await this.deniedPattern(policy, target) === undefined) kept.push(item)
     }
     if (kept.length === items.length) return decision
@@ -189,6 +189,8 @@ export class ReadFence {
    * 此时不拦任何读取.
    */
   private policyOf(exec: ToolExecution): SandboxExecutionPolicy | undefined {
+    // exec.host 指向非本机执行, 不把远端路径交给本地文件系统解析.
+    if (exec.host !== undefined) return undefined
     const service = this.ctx.get('sandboxPolicy') as ReadFencePolicy | undefined
     if (service === undefined || typeof service.resolve !== 'function') return undefined
     const session = exec.agent?.session
@@ -203,9 +205,9 @@ export class ReadFence {
    * 把工具参数或结果里的路径解析成用于判定的绝对路径: 相对当前会话 cwd, 再解
    * 符号链接, 与 policy 的 `workspaceRoot` 同一套规范形态.
    */
-  private targetOf(exec: ToolExecution, policy: SandboxExecutionPolicy, path: string): string {
-    const base = exec.agent?.session.header.cwd ?? policy.workspaceRoot
-    return canonicalPath(resolvePath(base, path))
+  private targetOf(policy: SandboxExecutionPolicy, path: string): string {
+    // sandboxPolicy 已读取 workingDirectory 投影, header.cwd 只是初始目录.
+    return canonicalPath(resolvePath(policy.workspaceRoot, path))
   }
 }
 

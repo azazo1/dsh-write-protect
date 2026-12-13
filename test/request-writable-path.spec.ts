@@ -60,8 +60,8 @@ async function boot(
   }
   ctx.provide('approval', fakeApproval)
   // 会话模式投影替身: 官方 resolve() 会用 stateOf 读 `sandbox/mode` 覆盖, 这里
-  // 直接回 undefined (按部署默认模式解析), 省掉整个 session 运行时.
-  ctx.provide('sessionProjections', { register: () => {}, stateOf: () => undefined })
+  // 直接回 null (按部署默认模式解析), 省掉整个 session 运行时.
+  ctx.provide('sessionProjections', { register: async () => ({ stateOf: () => null }) })
   await ctx.plugin(WriteProtectPolicyService, {
     mode: 'workspace-write',
     workspaceRoot: deploymentRoot,
@@ -75,7 +75,7 @@ async function boot(
   grants = policy.grantsView()
   host = {
     workspaceRootOfSession: (sessionId, cwd) => policy.workspaceRootOfSession(sessionId, cwd),
-    resolve: (sessionId, cwd) => policy.resolveForSession(sessionId ?? SESSION_ID, cwd),
+    resolve: session => policy.resolve({ session }),
     protectedPatternFor: (sessionId, cwd, target) => policy.protectedPatternFor(sessionId ?? SESSION_ID, cwd, target),
     maxGrants: () => maxGrants,
     rulesFilePath: workspaceRoot => policy.rulesFilePath(workspaceRoot),
@@ -115,6 +115,17 @@ afterEach(() => {
 })
 
 describe('handleRequest 的直通路径', () => {
+  it('目录变更后授权按实时目录解析, 不沿用启动目录或先前缓存', async () => {
+    await boot(['locked'])
+    ctx.provide('workingDirectory', { get: () => outside })
+    const result = await handleRequest(ctx, grants, host, 'locked', '切换工作区', exec())
+    expect(result.kind).toBe('override')
+    expect(result.path).toBe(join(outside, 'locked'))
+    expect(approval.requests).toHaveLength(1)
+    await expect(handleRequest(ctx, grants, host, '.readonly', '规则文件', exec())).rejects.toThrow()
+    expect(approval.requests).toHaveLength(1)
+  })
+
   it('工作区外路径经审批后成为本会话的额外可写根', async () => {
     await boot([])
     const result = await handleRequest(ctx, grants, host, outside, '需要在旁边目录写构建产物', exec())
@@ -321,7 +332,7 @@ describe('工作区根解析', () => {
     expect(approval.requests[0]!.reason).not.toContain('outside the session workspace')
     // 授权必须记在绝对路径上: 记成相对形态的话, 下一次展开会把它当工作区内条目丢掉,
     // 于是批了也不生效.
-    expect(host.resolve(SESSION_ID, workspace)?.writableOverrides).toEqual([join(workspace, '.git', 'HEAD')])
+    expect(host.resolve(sessionStub()).writableOverrides).toEqual([join(workspace, '.git', 'HEAD')])
   })
 })
 

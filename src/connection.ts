@@ -4,13 +4,11 @@
  * @module dsh-write-protect/connection
  */
 
+import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
+
 /** 注册一条 Fetch 路由所需的最小连接形状. */
 export interface FetchRouteConnection {
   fetch: {
-    register(route: {
-      path: string
-      methods: readonly string[]
-      fetch: (request: Request) => Promise<Response>
-    }): () => void | Promise<void>
+    register(route: ConnectionFetchRoute): () => void | Promise<void>
   }
 }

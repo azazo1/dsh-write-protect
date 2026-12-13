@@ -15,27 +15,33 @@
  * @module dsh-write-protect/fs
  */
 
-import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
-import { SandboxedFileSystem } from '@deepseek-ai/dsh-fs-sandbox'
+import type { Context } from '@deepseek-ai/cordis'
+import { LocalFileSystem, type Config } from '@deepseek-ai/dsh-fs-local'
 import { FsError } from '@deepseek-ai/dsh-fs'
-import type { FsEditOutcome, FsEditRequest, FsTarget, FsVersion, FsWriteIntent, FsWriteOutcome } from '@deepseek-ai/dsh-fs'
+import type { FsDeleteOutcome, FsEditOutcome, FsEditRequest, FsMoveOutcome, FsTarget, FsVersion, FsWriteBytesOutcome, FsWriteIntent, FsWriteOutcome } from '@deepseek-ai/dsh-fs'
 import { writableRoots } from '@deepseek-ai/dsh-sandbox'
-import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
+import type { SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { isPathUnder } from './containment.ts'
 import { REQUEST_WRITABLE_PATH_TOOL } from './constants.ts'
 import { compileGitignore, type PatternSet } from './gitignore.ts'
 
 export const name = 'dsh-write-protect-fs'
-export class WriteProtectFileSystem extends SandboxedFileSystem {
+export class WriteProtectFileSystem extends LocalFileSystem {
+  static inject = ['sandboxPolicy']
+  private readonly defaultMode: SandboxMode
+
+  constructor(ctx: Context, config: Config) {
+    super(ctx, config)
+    this.defaultMode = ctx.sandboxPolicy.defaultMode
+  }
+
+  override get sandboxMode(): SandboxMode { return this.defaultMode }
+
   /** 按配置文本缓存的匹配器: 文本是唯一输入, 设置改动换文本即自动失效. */
   private compiledPatterns: { text: string, set: PatternSet } | undefined
 
-  /**
-   * 先做本插件的 allow-list 与保护路径检查, 再委托 LocalFileSystem 的原子
-   * 写入. 不调用 SandboxedFileSystem.writeText: 官方 checkedTarget 看不见
-   * `writablePaths`, 额外可写根会被误拒.
-   */
+  /** 六种变更统一执行本地策略, 原子操作和锁由 LocalFileSystem 持有. */
   override async writeText(
     target: FsTarget,
     content: string,
@@ -44,7 +50,7 @@ export class WriteProtectFileSystem extends SandboxedFileSystem {
     sandboxPolicy?: SandboxExecutionPolicy,
   ): Promise<FsWriteOutcome> {
     const gated = await this.gateMutation(target, sandboxPolicy)
-    return LocalFileSystem.prototype.writeText.call(this, gated, content, expected, signal)
+    return super.writeText(gated, content, expected, signal)
   }
 
   /** 先做本插件的 allow-list 与保护路径检查, 再委托 LocalFileSystem 的原子编辑. */
@@ -56,7 +62,40 @@ export class WriteProtectFileSystem extends SandboxedFileSystem {
     sandboxPolicy?: SandboxExecutionPolicy,
   ): Promise<FsEditOutcome> {
     const gated = await this.gateMutation(target, sandboxPolicy)
-    return LocalFileSystem.prototype.editText.call(this, gated, edit, expected, signal)
+    return super.editText(gated, edit, expected, signal)
+  }
+
+  override async writeBytes(
+    target: FsTarget, data: Uint8Array, expected?: FsWriteIntent, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy,
+  ): Promise<FsWriteBytesOutcome> {
+    const gated = await this.gateMutation(target, sandboxPolicy)
+    return super.writeBytes(gated, data, expected, signal)
+  }
+
+  override async patchText(
+    target: FsTarget, hunks: Parameters<LocalFileSystem['patchText']>[1], expected?: { version: FsVersion },
+    signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy,
+  ): Promise<FsEditOutcome> {
+    const gated = await this.gateMutation(target, sandboxPolicy)
+    return super.patchText(gated, hunks, expected, signal)
+  }
+
+  override async deleteFile(
+    target: FsTarget, expected?: { version: FsVersion }, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy,
+  ): Promise<FsDeleteOutcome> {
+    const gated = await this.gateMutation(target, sandboxPolicy)
+    return super.deleteFile(gated, expected, signal)
+  }
+
+  override async moveFile(
+    source: FsTarget, destination: FsTarget, options: Parameters<LocalFileSystem['moveFile']>[2],
+    signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy,
+  ): Promise<FsMoveOutcome> {
+    // 移动会删除源并写入目标, 两端必须使用同一份策略且都通过检查.
+    const policy = sandboxPolicy ?? this.ctx.sandboxPolicy.resolve()
+    const from = await this.gateMutation(source, policy)
+    const to = await this.gateMutation(destination, policy)
+    return super.moveFile(from, to, options, signal)
   }
 
   /**

@@ -204,6 +204,7 @@ export function mountGrantsRoute(
   const dispose = connection.fetch.register({
     path: GRANTS_PATH,
     methods: ['POST'],
+    requestBody: 'buffered',
     fetch: async (request) => {
       try {
         const text = await request.text()

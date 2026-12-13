@@ -99,6 +99,7 @@ export function mountPreviewRoute(
   const dispose = connection.fetch.register({
     path: PREVIEW_PATH,
     methods: ['POST'],
+    requestBody: 'buffered',
     fetch: async (request) => {
       try {
         const text = await request.text()

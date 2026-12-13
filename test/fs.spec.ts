@@ -54,6 +54,8 @@ async function boot(
   readonlyFileName = '.readonly',
 ): Promise<void> {
   ctx = new Context()
+  // 测试无持久化会话, 只提供投影注册需要的 sessionData 句柄.
+  ctx.provide('sessionData', { register: () => Object.assign(() => {}, { stateOf: () => null }) })
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(WriteProtectPolicyService, { mode, workspaceRoot: workspace, readOnlyPaths, writablePaths, readonlyFileName })
   fiber = await ctx.plugin(WriteProtectFileSystem, { cwd: workspace })
@@ -148,6 +150,34 @@ describe('WriteProtectFileSystem write/edit 保护', () => {
     )
     expect((error as NodeJS.ErrnoException).code).toBe('FS_SANDBOX_DENIED')
     expect((error as Error).message).toContain('dsh-write-protect')
+  })
+
+  it('字节写入, 补丁, 删除和移动两端都执行会话保护规则', async () => {
+    await boot('workspace-write', ['locked'])
+    const policy = sessionPolicy()
+    const locked = target(join(workspace, 'locked'))
+    const open = target(join(workspace, 'open'))
+    const denied = { code: 'FS_SANDBOX_DENIED' }
+    await expect(fs.writeBytes(locked, new Uint8Array(), undefined, undefined, policy)).rejects.toMatchObject(denied)
+    await expect(fs.patchText(locked, [], undefined, undefined, policy)).rejects.toMatchObject(denied)
+    await expect(fs.deleteFile(locked, undefined, undefined, policy)).rejects.toMatchObject(denied)
+    await expect(fs.moveFile(locked, open, {}, undefined, policy)).rejects.toMatchObject(denied)
+    await expect(fs.moveFile(open, locked, {}, undefined, policy)).rejects.toMatchObject(denied)
+  })
+
+  it('普通文件支持字节写入, 移动和删除, 移向保护区时源文件不变', async () => {
+    await boot('workspace-write', ['locked'])
+    const policy = sessionPolicy()
+    const src = target(join(workspace, 'source'))
+    const dst = target(join(workspace, 'target'))
+    await fs.writeBytes(src, new TextEncoder().encode('hello'), undefined, undefined, policy)
+    await expect(fs.moveFile(src, target(join(workspace, 'locked')), {}, undefined, policy)).rejects.toMatchObject({ code: 'FS_SANDBOX_DENIED' })
+    expect(await fs.readText(src)).toBe('hello')
+    await fs.moveFile(src, dst, {}, undefined, policy)
+    expect(await fs.stat(src)).toBeUndefined()
+    expect(await fs.readText(dst)).toBe('hello')
+    await fs.deleteFile(dst, undefined, undefined, policy)
+    expect(await fs.stat(dst)).toBeUndefined()
   })
 
   it('空保护列表时不产生额外拒绝', async () => {

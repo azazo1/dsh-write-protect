@@ -245,6 +245,8 @@ export interface Config {
    * 它上面展开保护路径 (见 workspaceRootOfSession), 缺省 `process.cwd()`.
    */
   workspaceRoot?: string;
+  /** 原生沙箱的额外可写目录, 仍由父类执行路径校验. */
+  additionalWritableRoots?: string[];
   /**
    * 受保护路径部署 base: 每项一行 gitignore 语义模式, 数组逐行合并为生效文本.
    * 不含 `/` 的条目任意层级匹配, 含开头或中间 `/` 的条目锚定工作区根,
@@ -355,6 +357,7 @@ export declare class WriteProtectPolicyService extends SandboxPolicyService {
   static Config: z<Schemastery.ObjectS<NoInfer<{
     mode: z<"read-only" | "workspace-write" | "danger-full-access", "read-only" | "workspace-write" | "danger-full-access", "defined">;
     workspaceRoot: z<string, string, "plain">;
+    additionalWritableRoots: z<string[], string[], "defined">;
     readOnlyPaths: z<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
     writablePaths: z<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
     patterns: z<string, string, "volatile">;
@@ -374,6 +377,7 @@ export declare class WriteProtectPolicyService extends SandboxPolicyService {
   }>>, Schemastery.ObjectT<NoInfer<{
     mode: z<"read-only" | "workspace-write" | "danger-full-access", "read-only" | "workspace-write" | "danger-full-access", "defined">;
     workspaceRoot: z<string, string, "plain">;
+    additionalWritableRoots: z<string[], string[], "defined">;
     readOnlyPaths: z<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
     writablePaths: z<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
     patterns: z<string, string, "volatile">;
@@ -470,8 +474,7 @@ export declare class WriteProtectPolicyService extends SandboxPolicyService {
   /**
    * 会话的本地工作区根 (canonical), 取不到可监听的本地路径时返回 undefined.
    *
-   * 今天 dsh 的会话只有本地 cwd 一种形态; 将来出现远端会话时, 这里会拿不到本地
-   * 路径 (或拿到远端路径), 于是自然退化成"不装 watcher, 只用 TTL".
+   * 只取 workingDirectory 的本地目录, 不在本机监听选定执行主机的远端路径.
    */
   private localWorkspaceRootOf;
   /** 展开额外可写根文本 (纯字面路径, 不扫盘) 并把告警去重后写日志. */

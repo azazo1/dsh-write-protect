@@ -74,6 +74,8 @@ export interface Config {
    * 它上面展开保护路径 (见 workspaceRootOfSession), 缺省 `process.cwd()`.
    */
   workspaceRoot?: string
+  /** 原生沙箱的额外可写目录, 仍由父类执行路径校验. */
+  additionalWritableRoots?: string[]
   /**
    * 受保护路径部署 base: 每项一行 gitignore 语义模式, 数组逐行合并为生效文本.
    * 不含 `/` 的条目任意层级匹配, 含开头或中间 `/` 的条目锚定工作区根,
@@ -214,6 +216,7 @@ export class WriteProtectPolicyService extends SandboxPolicyService {
   static Config = z.object({
     mode: z.union(['read-only', 'workspace-write', 'danger-full-access'] as const).default('read-only'),
     workspaceRoot: z.string(),
+    additionalWritableRoots: z.array(z.string()).default([]),
     readOnlyPaths: z.array(z.string()).default([...DEFAULT_READ_ONLY_PATHS]).volatile(),
     writablePaths: z.array(z.string()).default([...DEFAULT_WRITABLE_PATHS]).volatile(),
     patterns: z.string().volatile(),
@@ -311,9 +314,7 @@ export class WriteProtectPolicyService extends SandboxPolicyService {
           }).agent?.session
           if (session === undefined) return ''
           const policy = this.resolve({ session })
-          // 会话没有 cwd 时官方 root 是部署根: 那份规则文件不属于任何会话, 不读它.
-          const root = session.header?.cwd === undefined ? undefined : policy.workspaceRoot
-          const patterns = (root === undefined ? this.currentText() : this.readOnlyTextAt(root)).trim()
+          const patterns = (policy.readOnlyPatterns ?? '').trim()
           // 措辞按平台收窄: Windows 上命令侧没有围栏, 这部分见 prompt.ts.
           const parts = writeProtectPromptLines({
             platform: process.platform,
@@ -340,7 +341,7 @@ export class WriteProtectPolicyService extends SandboxPolicyService {
     ctx.inject(['tools'], (scope: Context) => {
       const host: GrantPolicyHost = {
         workspaceRootOfSession: (sessionId, cwd) => this.workspaceRootOfSession(sessionId, cwd),
-        resolve: (sessionId, cwd) => this.resolveForSession(sessionId ?? '', cwd),
+        resolve: session => this.resolve({ session }),
         protectedPatternFor: (sessionId, cwd, target) => this.protectedPatternFor(sessionId, cwd, target),
         maxGrants: () => this.currentLimits().maxGrants,
         rulesFilePath: workspaceRoot => this.rulesFilePath(workspaceRoot),
@@ -522,11 +523,12 @@ export class WriteProtectPolicyService extends SandboxPolicyService {
   /**
    * 会话的本地工作区根 (canonical), 取不到可监听的本地路径时返回 undefined.
    *
-   * 今天 dsh 的会话只有本地 cwd 一种形态; 将来出现远端会话时, 这里会拿不到本地
-   * 路径 (或拿到远端路径), 于是自然退化成"不装 watcher, 只用 TTL".
+   * 只取 workingDirectory 的本地目录, 不在本机监听选定执行主机的远端路径.
    */
   private localWorkspaceRootOf(session: SessionLike | undefined): string | undefined {
-    const cwd = session?.header?.cwd
+    if (session === undefined) return undefined
+    const directories = this.ctx.get('workingDirectory') as { get(session: SessionLike): string } | undefined
+    const cwd = directories?.get(session) ?? session.header?.cwd
     if (cwd === undefined || cwd.trim().length === 0) return undefined
     return resolvePath(canonicalPath(cwd))
   }
@@ -728,7 +730,10 @@ export class WriteProtectPolicyService extends SandboxPolicyService {
     const sessionId = request.session?.id
     // 只有会话确实带 cwd 时才把它的工作区根当展开基准: 否则官方 root 是部署根
     // (进程 cwd), 在它上面枚举保护路径会堵住 Host 事件循环.
-    const root = request.session?.header.cwd === undefined ? undefined : policy.workspaceRoot
+    const hasWorkspace = request.session !== undefined && (
+      request.session.header.cwd !== undefined || this.ctx.get('workingDirectory') !== undefined
+    )
+    const root = hasWorkspace ? policy.workspaceRoot : undefined
     const snapshot = this.snapshot(root, sessionId)
     policy.readOnlyPatterns = snapshot.readOnlyPatterns
     policy.readOnlyPaths = snapshot.readOnly
