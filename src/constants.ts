@@ -192,6 +192,8 @@ export interface GrantsRequest {
 export interface GrantsResponse {
   /** 会话工作区根 (canonical); `add` 的相对路径按它解析. */
   workspaceRoot: string
+  /** 由 DSH 为会话注册的其他本地目录, 不含本插件授予的路径. */
+  additionalRoots?: readonly string[]
   /** 当前保护模式: `read-only` 下新加的授权要等切模式才生效. */
   mode: string
   /** 单会话授权条数上限 (设置项 `maxGrants`). */
@@ -244,8 +246,16 @@ export interface PathPreview {
  * `policy.readOnlyPatterns` / `policy.readOnlyPaths` / `policy.writablePaths`,
  * 无需再引入插件私有的 service.
  */
+export interface ProtectionRoot {
+  readonly root: string
+  readonly patterns: string
+  readonly rulesFile: string | undefined
+}
+
 declare module '@deepseek-ai/dsh-sandbox' {
   interface SandboxExecutionPolicy {
+    /** 主目录之外的规则快照, 仅用于收紧权限, 不能作为写入授权. */
+    additionalProtectionRoots?: readonly ProtectionRoot[]
     /**
      * 展开缓存里已有的保护路径. 进程沙箱 (bwrap `--ro-bind` / Seatbelt
      * `subpath`) 需要的是具体路径, 但它走 policy service 的 `materialize()`

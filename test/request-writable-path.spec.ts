@@ -115,6 +115,18 @@ afterEach(() => {
 })
 
 describe('handleRequest 的直通路径', () => {
+  it('申请副目录的保护路径只产生旁路, 不扩大写入边界', async () => {
+    await boot(['/locked'])
+    const execution = exec()
+    const release = policy.registerWritableRoot(execution.agent!.session, outside)
+    const result = await handleRequest(ctx, grants, host, join(outside, 'locked'), '修改受保护路径', execution)
+    expect(result.kind).toBe('override')
+    expect(grants.recordOf(SESSION_ID).extraRoots).toEqual([])
+    await expect(handleRequest(ctx, grants, host, join(outside, '.readonly'), '不可写', execution)).rejects.toThrow()
+    expect(approval.requests).toHaveLength(1)
+    release()
+  })
+
   it('目录变更后授权按实时目录解析, 不沿用启动目录或先前缓存', async () => {
     await boot(['locked'])
     ctx.provide('workingDirectory', { get: () => outside })

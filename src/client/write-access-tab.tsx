@@ -99,7 +99,7 @@ export function WriteAccessTab(props: WriteAccessTabProps) {
         一条授权同时放开那条路径的读与写: 读拒绝路径被授权覆盖之后, 读工具与沙箱命令都能读它了.
       </p>
       {view?.mode === 'read-only'
-        ? <p className="dsh-wp-warning">当前是 read-only 模式: 这里加的授权要等会话切到 workspace-write 或 danger-full-access 之后才生效.</p>
+        ? <p className="dsh-wp-warning">当前是 read-only 模式. 授权后可立即读取该路径, 写入仍受限, 切换到 workspace-write 后才可写入.</p>
         : null}
       {state.error === '' ? null : <p className="dsh-wp-invalid">{state.error}</p>}
       {state.status === '' ? null : <p className="dsh-wp-status">{state.status}</p>}
@@ -134,7 +134,7 @@ export function WriteAccessTab(props: WriteAccessTabProps) {
           type="text"
           value={draft}
           disabled={state.loading}
-          placeholder="~/scratch 或 out/notes (相对会话工作区)"
+          placeholder="相对主目录的路径或绝对路径"
           aria-label="要加为临时可写根的路径"
           onChange={(event) => { setDraft(event.target.value) }}
         />
@@ -147,7 +147,8 @@ export function WriteAccessTab(props: WriteAccessTabProps) {
       </p>
       {view === undefined ? null : (
         <p className="dsh-wp-hint">
-          工作区根: <code>{view.workspaceRoot}</code>
+          主目录: <code>{view.workspaceRoot}</code>
+          {view.additionalRoots?.map(root => <span key={root}><br />其他目录: <code>{root}</code></span>)}
         </p>
       )}
     </div>

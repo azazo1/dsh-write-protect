@@ -27,7 +27,7 @@ import {
   type GrantsRequest,
   type GrantsResponse,
 } from './constants.ts'
-import { isPathUnder } from './containment.ts'
+import { rulesFiles, withinWorkspace } from './protection-roots.ts'
 import type { GrantNoticeOutcome } from './grant-notice.ts'
 import { resolveLiteralPath } from './patterns.ts'
 import type { Grant, GrantsService } from './request-writable-path.ts'
@@ -114,6 +114,7 @@ function view(
 ): GrantsResponse {
   return {
     workspaceRoot: policy.workspaceRoot,
+    ...policy.additionalProtectionRoots?.length ? { additionalRoots: policy.additionalProtectionRoots.map(item => item.root) } : {},
     mode: policy.mode,
     maxGrants: host.maxGrants(),
     grants: grantPreviews(grants.listOf(sessionId)),
@@ -131,15 +132,16 @@ function view(
  * @param host - 面板需要的插件侧信息.
  * @param grants - 授权表.
  * @param body - 已解析的请求体 (`action: 'add'`).
- * @param workspaceRoot - 会话工作区根.
  * @returns 成功时是响应体, 失败时是错误响应.
  */
 async function addGrant(
   host: GrantsPolicyHost,
   grants: GrantsService,
   body: GrantsRequest,
-  workspaceRoot: string,
 ): Promise<Response> {
+  // 面板打开后会话可能移动. 先取同一次策略快照, 再解析相对路径和判定授权范围.
+  const policy = host.resolve(body.sessionId, body.cwd)
+  const { workspaceRoot } = policy
   const raw = body.path ?? ''
   const resolution = resolveLiteralPath(raw, workspaceRoot)
   // "已经在工作区内"不算拒绝理由: 这里恰恰要受理工作区内的路径 (按保护旁路记录).
@@ -150,10 +152,10 @@ async function addGrant(
   }
   const target = resolution.path
   const rulesFile = host.rulesFilePath(workspaceRoot)
-  if (rulesFile !== undefined && target === rulesFile) {
+  if (target === rulesFile || rulesFiles(policy).includes(target)) {
     return jsonError(400, `"${raw}" is the workspace write-protect rules file, which is read-only by design and cannot be granted`)
   }
-  const kind: GrantKind = await isPathUnder(target, workspaceRoot) ? 'override' : 'extra-root'
+  const kind: GrantKind = await withinWorkspace(policy, target) ? 'override' : 'extra-root'
   const granted = grants.grant(body.sessionId, target, kind)
   if (!granted.ok) return jsonError(400, `cannot add "${target}": ${granted.reason}`)
   return Response.json(view(host, grants, body.sessionId, host.resolve(body.sessionId, body.cwd), {
@@ -214,7 +216,7 @@ export function mountGrantsRoute(
         if (workspaceRoot === undefined) {
           return jsonError(400, `cannot resolve the workspace root of session "${body.sessionId}"; open that session before managing its write grants (no deployment-root fallback)`)
         }
-        if (body.action === 'add') return await addGrant(host, grants, body, workspaceRoot)
+        if (body.action === 'add') return await addGrant(host, grants, body)
         if (body.action === 'revoke') return revokeGrant(host, grants, body, workspaceRoot)
         return Response.json(view(host, grants, body.sessionId, host.resolve(body.sessionId, body.cwd)))
       } catch (error: unknown) {

@@ -26,6 +26,7 @@ import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import { canonicalPath, writableRoots } from '@deepseek-ai/dsh-sandbox'
 import { isPathUnder } from './containment.ts'
+import { rulesFiles, withinWorkspace } from './protection-roots.ts'
 import { REQUEST_WRITABLE_PATH_TOOL, type GrantKind } from './constants.ts'
 import { resolveLiteralPath } from './patterns.ts'
 import { requestWritableDescription } from './prompt.ts'
@@ -299,7 +300,9 @@ async function requestAccess(
 
   // 只读规则文件本身不接受申请: 它自己就是规则来源, 放宽它等于让写入方改写规则.
   // 用户要改规则就改设置页的文件名, 或者在 DSH 之外编辑那份文件.
-  const rulesFile = host.rulesFilePath(workspaceRoot)
+  const files = rulesFiles(policy)
+  const primary = host.rulesFilePath(workspaceRoot)
+  if (primary !== undefined && !files.includes(primary)) files.push(primary)
 
   // 目标路径按"额外可写根那套字面路径规则"解析: 相对条目先相对会话工作区根定死,
   // 再 canonical 化; 工作区内的条目照样给出路径 (这里恰恰要受理它们), 只有其余
@@ -314,7 +317,7 @@ async function requestAccess(
     throw new Error(`request_writable_path rejected: "${rawPath}" has no target path; give an absolute path, or one relative to the session workspace`)
   }
   const target = resolution.path
-  if (rulesFile !== undefined && canonicalPath(target) === rulesFile) {
+  if (files.includes(canonicalPath(target))) {
     throw new Error(`request_writable_path rejected: "${rawPath}" is the workspace write-protect rules file, which is read-only by design and cannot be granted`)
   }
 
@@ -323,10 +326,10 @@ async function requestAccess(
   // (例如规则文件里一行 `.`), 再让模型逐个目录来申请. 这一步必须排在 allow-list
   // 直通之前 —— 工作区本身就在 allow-list 里, 先看 allow-list 会把受保护的内部
   // 路径当成"本来就可写".
-  if (await isPathUnder(target, workspaceRoot)) {
+  if (await withinWorkspace(policy, target)) {
     // 先前批准过的授权 (含工作区外的额外根与工作区内的保护旁路) 已经覆盖目标时
     // 直接放行: 授权是路径级的, 父目录批过一次, 下面的每个子路径都不必再申请.
-    for (const root of [...(policy.writablePaths ?? []), ...(policy.writableOverrides ?? [])]) {
+    for (const root of policy.sessionGrantPaths ?? policy.writableOverrides ?? []) {
       if (await isPathUnder(target, root)) {
         return {
           path: target,

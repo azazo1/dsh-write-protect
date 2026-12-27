@@ -52,12 +52,13 @@ async function boot(
   readOnlyPaths: string[],
   writablePaths: string[] = [],
   readonlyFileName = '.readonly',
+  additionalWritableRoots: string[] = [],
 ): Promise<void> {
   ctx = new Context()
   // 测试无持久化会话, 只提供投影注册需要的 sessionData 句柄.
   ctx.provide('sessionData', { register: () => Object.assign(() => {}, { stateOf: () => null }) })
   await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(WriteProtectPolicyService, { mode, workspaceRoot: workspace, readOnlyPaths, writablePaths, readonlyFileName })
+  await ctx.plugin(WriteProtectPolicyService, { mode, workspaceRoot: workspace, readOnlyPaths, writablePaths, readonlyFileName, additionalWritableRoots })
   fiber = await ctx.plugin(WriteProtectFileSystem, { cwd: workspace })
   fs = sessionFs()
 }
@@ -77,6 +78,24 @@ function target(displayPath: string): FsTarget {
 }
 
 describe('WriteProtectFileSystem write/edit 保护', () => {
+  it('副目录独立读取规则, 嵌套根的取反不取消父根保护, 目录授权不能修改规则文件', async () => {
+    const other = join(base, 'other')
+    const nested = join(workspace, 'nested')
+    mkdirSync(other)
+    mkdirSync(nested)
+    writeFileSync(join(other, '.readonly'), '/local\n')
+    writeFileSync(join(nested, '.readonly'), '!/locked\n')
+    await boot('workspace-write', ['/global', '/nested/locked'], [], '.readonly', [other, nested])
+    for (const file of [join(other, 'local'), join(other, 'global'), join(nested, 'locked')]) {
+      await expect(fs.writeText(target(file), 'x')).rejects.toMatchObject({ code: 'FS_SANDBOX_DENIED' })
+    }
+    await fs.writeText(target(join(workspace, 'local')), 'ok')
+    await fs.writeText(target(join(other, 'ok')), 'ok')
+    const granted = { ...sessionPolicy(), writableOverrides: [other] }
+    await expect(fs.writeText(target(join(other, '.readonly')), 'x', undefined, undefined, granted))
+      .rejects.toMatchObject({ code: 'FS_SANDBOX_DENIED' })
+  })
+
   it('workspace-write 下工作区普通文件可写', async () => {
     await boot('workspace-write', ['gitdir'])
     const file = join(workspace, 'normal.txt')

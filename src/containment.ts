@@ -21,7 +21,7 @@ function comparablePath(path: string, caseSensitive: boolean): string {
   return caseSensitive ? path : path.toLowerCase()
 }
 
-function isLexicallyUnder(path: string, root: string, caseSensitive: boolean): boolean {
+export function isLexicallyUnder(path: string, root: string, caseSensitive = process.platform !== 'win32'): boolean {
   const comparableTarget = comparablePath(path, caseSensitive)
   const comparableRoot = comparablePath(root, caseSensitive)
   if (comparableTarget === comparableRoot) return true

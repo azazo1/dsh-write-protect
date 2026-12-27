@@ -18,7 +18,7 @@ import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import type { Grant } from './request-writable-path.ts'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     /**
      * 本插件投给模型的事件性通知. 归到 `notice` 形态: 一次性事件, 不覆盖任何

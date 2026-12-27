@@ -57,6 +57,14 @@ function success(value: unknown): ToolExecutionResult {
 const accept: () => Promise<PostToolDecision> = async () => ({ kind: 'accept' })
 
 describe('ReadFence 派发前判定', () => {
+  it('只读模式下也以副目录为锚点拒绝读取, 搜索结果仅留下可读项', async () => {
+    const fence = fenceFor(policyOf({ mode: 'read-only', readDenyPatterns: '/token.txt',
+      additionalProtectionRoots: [{ root: secretDir, patterns: '', rulesFile: undefined }] }))
+    expect((await fence.preExecute(exec('read', { file_path: secretFile }), allow)).kind).toBe('deny')
+    expect(await fence.postExecute(exec('glob', {}), success({ paths: [secretFile, openFile] }), accept))
+      .toMatchObject({ value: { paths: [openFile] } })
+  })
+
   it('目标落在读拒绝范围内时拒绝, 并引导模型走已有授权通道', async () => {
     const fence = fenceFor(readDenied())
     const decision = await fence.preExecute(exec('read', { file_path: secretFile }), allow)

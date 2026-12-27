@@ -68,6 +68,38 @@ afterAll(() => {
 })
 
 describe('WriteProtectSandboxProvider.confine', () => {
+  it('各根的保护和读拒绝进入命令策略, 只有主目录贡献额外写入授权', async () => {
+    const local = join(realExtra, 'local')
+    const secret = join(realExtra, 'secret')
+    const extra = join(realExtra, 'unintended')
+    for (const path of [local, secret, extra]) mkdirSync(path, { recursive: true })
+    // 原生服务在首次调用后缓存后端, 每个平台独立挂载.
+    const create = async (internals: Internals) => {
+      const ctx = new Context()
+      ctx.provide('sandboxPolicy', {
+        materialize: async (root: string) => root === realExtra
+          ? { readOnly: [local], readDeny: [secret], writable: [extra] }
+          : { readOnly: [], readDeny: [], writable: [] },
+      })
+      await ctx.plugin(WriteProtectSandboxProvider, {})
+      const sandbox = ctx.sandbox as WriteProtectSandboxProvider
+      sandbox.internals = internals
+      return sandbox
+    }
+    const policy = { ...ww(realWs, []), readOnlyPatterns: '', readDenyPatterns: '/secret', additionalWritableRoots: [realExtra],
+      additionalProtectionRoots: [{ root: realExtra, patterns: '/local', rulesFile: join(realExtra, '.readonly') }] }
+    const sandbox = await create(BWRAP_INTERNALS)
+    const { argv } = await sandbox.confine(['true'], policy)
+    expect(indexOfSeq(argv, ['--ro-bind', local, local])).toBeGreaterThan(0)
+    expect(indexOfSeq(argv, ['--tmpfs', secret])).toBeGreaterThan(0)
+    expect(argv).not.toContain(extra)
+    const mac = await (await create(SEATBELT_INTERNALS)).confine(['true'], policy)
+    const profile = mac.argv[mac.argv.indexOf('-p') + 1]!
+    expect(profile).toContain(`(deny file-write* (subpath "${local}")`)
+    expect(profile).toContain(`(deny file-read* (subpath "${secret}")`)
+    expect(profile).not.toContain(extra)
+  })
+
   it('confine 与官方一样是异步的: 返回 Promise 并保留官方的执法事实', async () => {
     const sandbox = await setup({}, BWRAP_INTERNALS)
     const pending = sandbox.confine(['true'], ww('/ws', []))

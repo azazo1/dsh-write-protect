@@ -57,6 +57,7 @@ function decodeResponse(payload: unknown, status: number): GrantsResponse {
   const changed = record.changed
   return {
     workspaceRoot: record.workspaceRoot,
+    ...Array.isArray(record.additionalRoots) ? { additionalRoots: record.additionalRoots.filter((item): item is string => typeof item === 'string') } : {},
     mode: record.mode,
     maxGrants: typeof record.maxGrants === 'number' ? record.maxGrants : 0,
     grants,

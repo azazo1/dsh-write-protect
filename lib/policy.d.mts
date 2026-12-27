@@ -102,8 +102,15 @@ type GrantKind = 'extra-root' | 'override';
  * `policy.readOnlyPatterns` / `policy.readOnlyPaths` / `policy.writablePaths`,
  * 无需再引入插件私有的 service.
  */
+interface ProtectionRoot {
+  readonly root: string;
+  readonly patterns: string;
+  readonly rulesFile: string | undefined;
+}
 declare module '@deepseek-ai/dsh-sandbox' {
   interface SandboxExecutionPolicy {
+    /** 主目录之外的规则快照, 仅用于收紧权限, 不能作为写入授权. */
+    additionalProtectionRoots?: readonly ProtectionRoot[];
     /**
      * 展开缓存里已有的保护路径. 进程沙箱 (bwrap `--ro-bind` / Seatbelt
      * `subpath`) 需要的是具体路径, 但它走 policy service 的 `materialize()`
@@ -409,6 +416,7 @@ export declare class WriteProtectPolicyService extends SandboxPolicyService {
    * 重复触发也不会把计数弄错.
    */
   private readonly runningSessions;
+  private readonly liveSessions;
   /** 展开结果的保鲜: watcher + 自适应 TTL, 见 refresh.ts. */
   private readonly refresher;
   private readonly warned;
@@ -471,6 +479,8 @@ export declare class WriteProtectPolicyService extends SandboxPolicyService {
    * @param running - 是否正在运行.
    */
   private setSessionRunning;
+  /** 会话环境会在轮次间改变, 只增减变化的目录. */
+  private syncWatchers;
   /**
    * 会话的本地工作区根 (canonical), 取不到可监听的本地路径时返回 undefined.
    *
@@ -560,14 +570,16 @@ export declare class WriteProtectPolicyService extends SandboxPolicyService {
    * `writableOverrides` / `rulesFilePath` 的完整逐次调用 policy.
    */
   resolve(request?: Parameters<SandboxPolicyService['resolve']>[0]): SandboxExecutionPolicy;
+  /** 使用原生校验取得物理目录. 即使本次只读, 读拒绝也需要相同的锚点.
+   * 这里只构造校验用的副本, 不改变调用的实际权限模式.
+   */
+  private withProtection;
   /**
    * 按会话 id 解析一次 policy: 给只拿得到会话 id 的消费方 (审批工具) 用. 工作区
    * 根取该会话最近一次解析出来的那一份, 没有就用调用方给的 cwd, 两者都没有时
    * 保护路径不展开也不回退部署根, 只带设置页原文.
    *
-   * 这里刻意不走本类覆写过的 `resolve()`: 那一支会先按"无会话"解析一次, 从而把
-   * 保护路径的展开基准落到部署根 (进程 cwd) 上. 本方法只借 super 的 mode 与部署
-   * 默认值, 保护范围随后全部按会话自己那份重算.
+   * 有活会话时使用原生注册表的最新目录, 否则只用部署默认值和已知的会话根.
    * @param sessionId - 目标会话 id.
    * @param cwd - 会话日志里的 cwd, 供会话尚未被 resolve 过时定位工作区根.
    */

@@ -23,6 +23,7 @@ import { canonicalPath } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import type { PostToolDecision, PreToolDecision, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import { isPathUnder } from './containment.ts'
+import { protectionRoots } from './protection-roots.ts'
 import { REQUEST_WRITABLE_PATH_TOOL } from './constants.ts'
 import { compileGitignore, type PatternSet } from './gitignore.ts'
 
@@ -173,7 +174,12 @@ export class ReadFence {
     for (const grant of policy.sessionGrantPaths ?? []) {
       if (await isPathUnder(target, grant)) return undefined
     }
-    return this.patternSetFor(text).match(target, policy.workspaceRoot, null)?.entry.source
+    const set = this.patternSetFor(text)
+    for (const { root } of protectionRoots(policy)) {
+      const hit = set.match(target, root, null)
+      if (hit) return hit.entry.source
+    }
+    return undefined
   }
 
   /** 按文本取编译结果, 同一文本只编译一次. */
@@ -194,11 +200,8 @@ export class ReadFence {
     const service = this.ctx.get('sandboxPolicy') as ReadFencePolicy | undefined
     if (service === undefined || typeof service.resolve !== 'function') return undefined
     const session = exec.agent?.session
-    try {
-      return service.resolve(session === undefined ? {} : { session })
-    } catch {
-      return undefined
-    }
+    // 原生目录校验失败时不能当成无保护策略继续读取.
+    return service.resolve(session === undefined ? {} : { session })
   }
 
   /**

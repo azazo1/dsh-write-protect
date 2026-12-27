@@ -23,6 +23,7 @@ import { writableRoots } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { isPathUnder } from './containment.ts'
+import { protectionRoots, rulesFiles } from './protection-roots.ts'
 import { REQUEST_WRITABLE_PATH_TOOL } from './constants.ts'
 import { compileGitignore, type PatternSet } from './gitignore.ts'
 
@@ -140,8 +141,8 @@ export class WriteProtectFileSystem extends LocalFileSystem {
    * 是哪条模式, 并告诉模型可以申请本会话授权.
    */
   private async denyIfProtected(displayPath: string, targetKey: string, policy: SandboxExecutionPolicy): Promise<void> {
-    const rulesFile = policy.rulesFilePath
-    if (rulesFile !== undefined && await isPathUnder(targetKey, rulesFile)) {
+    for (const rulesFile of rulesFiles(policy)) {
+      if (!await isPathUnder(targetKey, rulesFile)) continue
       throw new FsError(
         `cannot write "${displayPath}": the workspace write-protect rules file is read-only by design; change the "readonlyFileName" setting or edit that file outside DSH`,
         'FS_SANDBOX_DENIED',
@@ -150,11 +151,11 @@ export class WriteProtectFileSystem extends LocalFileSystem {
     for (const override of policy.writableOverrides ?? []) {
       if (await isPathUnder(targetKey, override)) return
     }
-    const patterns = policy.readOnlyPatterns
-    if (typeof patterns === 'string') {
-      if (patterns.trim().length === 0) return
-      const hit = this.patternSetFor(patterns).match(targetKey, policy.workspaceRoot, false)
-      if (hit !== undefined) {
+    if (typeof policy.readOnlyPatterns === 'string') {
+      for (const { patterns, root } of protectionRoots(policy)) {
+        if (!patterns.trim()) continue
+        const hit = this.patternSetFor(patterns).match(targetKey, root, false)
+        if (!hit) continue
         throw new FsError(
           `cannot write "${displayPath}": the path is write-protected by dsh-write-protect (matches "${hit.entry.source}"; the fence is ${hit.path}). Call ${REQUEST_WRITABLE_PATH_TOOL} once for that directory to ask the user for a session grant; one grant covers everything under it.`,
           'FS_SANDBOX_DENIED',

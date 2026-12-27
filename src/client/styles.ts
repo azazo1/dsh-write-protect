@@ -15,6 +15,7 @@ const CSS_TEXT = `
 .dsh-wp-reset:hover:not(:disabled) { color: var(--dsw-alias-label-primary); }
 .dsh-wp-reset:disabled { cursor: default; }
 .dsh-wp-hint { margin: 0; font-size: 12px; line-height: 1.7; color: var(--dsw-alias-label-tertiary); }
+.dsh-wp-hint code { overflow-wrap: anywhere; }
 .dsh-wp-invalid { margin: 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-state-error-primary); }
 .dsh-wp-textarea { width: 100%; min-height: 96px; box-sizing: border-box; resize: vertical; padding: 10px 12px; border-radius: 8px; border: 0.5px solid var(--dsw-alias-border-l4); background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.55; }
 .dsh-wp-textarea:focus-visible { outline: none; border-color: var(--dsw-alias-brand-primary); }

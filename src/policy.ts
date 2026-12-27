@@ -27,7 +27,7 @@
 
 import type { Context, Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { canonicalPath } from '@deepseek-ai/dsh-sandbox'
+import { canonicalPath, workspaceWritableRoots } from '@deepseek-ai/dsh-sandbox'
 import { lstatSync } from 'node:fs'
 import { resolve as resolvePath } from 'node:path'
 import { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
@@ -51,6 +51,8 @@ import {
   isValidReadonlyFileName,
 } from './constants.ts'
 import { writeProtectPromptLines } from './prompt.ts'
+import { protectionRoots } from './protection-roots.ts'
+import { isLexicallyUnder } from './containment.ts'
 import { isWslHost } from './wsl.ts'
 import { compileGitignore } from './gitignore.ts'
 import type { FetchRouteConnection } from './connection.ts'
@@ -172,7 +174,10 @@ function expansionKey(readOnlyText: string, writableText: string, readDenyText: 
   return [readOnlyText, writableText, readDenyText].join('\u0000')
 }
 
-/** 会话事件里用得到的部分: 只读 id 与 header.cwd (agent/status 事件也带这个形状). */interface SessionLike {
+type PolicySession = NonNullable<NonNullable<Parameters<SandboxPolicyService['resolve']>[0]>['session']>
+
+/** 会话事件里用得到的部分: 只读 id 与 header.cwd. */
+interface SessionLike {
   readonly id: string
   readonly header?: { readonly cwd?: string }
 }
@@ -248,7 +253,9 @@ export class WriteProtectPolicyService extends SandboxPolicyService {
    * 按会话 id 记账 (而不是按根计数), 这样 "status 转 idle" 与 "会话销毁" 两条路径
    * 重复触发也不会把计数弄错.
    */
-  private readonly runningSessions = new Map<string, string>()
+  private readonly runningSessions = new Map<string, readonly string[]>()
+  // 通过活会话向原生策略重新取根, 避免面板缓存已经撤回的会话目录.
+  private readonly liveSessions = new Map<string, WeakRef<PolicySession>>()
   /** 展开结果的保鲜: watcher + 自适应 TTL, 见 refresh.ts. */
   private readonly refresher: ExpansionRefresher
   private readonly warned = new Set<string>()
@@ -299,6 +306,8 @@ export class WriteProtectPolicyService extends SandboxPolicyService {
     })
     ctx.on('session/disposed', (session: SessionLike) => {
       this.setSessionRunning(session, false)
+      this.liveSessions.delete(session.id)
+      this.sessionRoots.delete(session.id)
     })
     ctx.effect(() => () => this.refresher.dispose())
 
@@ -330,6 +339,9 @@ export class WriteProtectPolicyService extends SandboxPolicyService {
             // 命名空间保证; Windows 没有命令沙箱围栏, 不说明.
             hardenSignals: process.platform !== 'win32' && this.currentHardenSignals(),
           })
+          for (const { root, patterns } of policy.additionalProtectionRoots ?? []) {
+            parts.push(`Additional workspace directory ${JSON.stringify(root)} has its own write protection rules: ${JSON.stringify(patterns)}. Read restrictions also apply relative to this directory.`)
+          }
           return parts.join(' ')
         },
       })
@@ -508,16 +520,19 @@ export class WriteProtectPolicyService extends SandboxPolicyService {
     if (running) {
       const root = this.localWorkspaceRootOf(session)
       if (root === undefined) return
-      if (this.runningSessions.get(sessionId) === root) return
-      if (this.runningSessions.has(sessionId)) this.setSessionRunning(session, false)
-      this.runningSessions.set(sessionId, root)
-      this.refresher.addUser(root)
+      if (!this.runningSessions.has(sessionId)) this.syncWatchers(sessionId, [root])
       return
     }
-    const root = this.runningSessions.get(sessionId)
-    if (root === undefined) return
+    for (const root of this.runningSessions.get(sessionId) ?? []) this.refresher.removeUser(root)
     this.runningSessions.delete(sessionId)
-    this.refresher.removeUser(root)
+  }
+
+  /** 会话环境会在轮次间改变, 只增减变化的目录. */
+  private syncWatchers(sessionId: string, roots: readonly string[]): void {
+    const previous = this.runningSessions.get(sessionId) ?? []
+    for (const root of previous) if (!roots.includes(root)) this.refresher.removeUser(root)
+    for (const root of roots) if (!previous.includes(root)) this.refresher.addUser(root)
+    this.runningSessions.set(sessionId, roots)
   }
 
   /**
@@ -622,11 +637,15 @@ export class WriteProtectPolicyService extends SandboxPolicyService {
    */
   protectedPatternFor(sessionId: string | undefined, cwd: string | undefined, target: string): string | undefined {
     const policy = this.resolveForSession(sessionId ?? '', cwd)
-    const text = policy.readOnlyPatterns
-    if (typeof text !== 'string' || text.trim().length === 0) return undefined
-    // 申请的目标可能是目录 (模型要整棵子树), 也可能是文件或还不存在: gitignore 的
-    // 目录标记条目只对目录生效, 因此这里按目标在磁盘上的实际情况判定.
-    return compileGitignore(text).match(target, policy.workspaceRoot, isDirectory(target))?.entry.source
+    const directory = isDirectory(target)
+    for (const { root, patterns } of protectionRoots(policy)) {
+      for (const text of [patterns, policy.readDenyPatterns]) {
+        if (!text?.trim()) continue
+        const hit = compileGitignore(text).match(target, root, directory)
+        if (hit) return hit.entry.source
+      }
+    }
+    return undefined
   }
 
   /**
@@ -733,7 +752,27 @@ export class WriteProtectPolicyService extends SandboxPolicyService {
     const hasWorkspace = request.session !== undefined && (
       request.session.header.cwd !== undefined || this.ctx.get('workingDirectory') !== undefined
     )
-    const root = hasWorkspace ? policy.workspaceRoot : undefined
+    if (request.session && hasWorkspace) {
+      this.liveSessions.set(request.session.id, new WeakRef(request.session))
+    }
+    return this.withProtection(policy, hasWorkspace ? policy.workspaceRoot : undefined, sessionId)
+  }
+
+  /** 使用原生校验取得物理目录. 即使本次只读, 读拒绝也需要相同的锚点.
+   * 这里只构造校验用的副本, 不改变调用的实际权限模式.
+   */
+  private withProtection(policy: SandboxExecutionPolicy, cwd: string | undefined, sessionId: string | undefined): SandboxExecutionPolicy {
+    const roots = cwd === undefined ? [] : workspaceWritableRoots({ ...policy, mode: 'workspace-write', workspaceRoot: cwd })
+    const root = roots[0]
+    if (root !== undefined) policy.workspaceRoot = root
+    if (sessionId !== undefined && root !== undefined) {
+      this.rememberSession(sessionId, root)
+      if (this.runningSessions.has(sessionId)) this.syncWatchers(sessionId, roots)
+      // 保护旁路并非额外写授权. 原生目录一旦移除, 不能让旧旁路继续进入命令沙箱.
+      for (const path of this.grants.recordOf(sessionId).overrides) {
+        if (!roots.some(directory => isLexicallyUnder(path, directory))) this.grants.revoke(sessionId, path)
+      }
+    }
     const snapshot = this.snapshot(root, sessionId)
     policy.readOnlyPatterns = snapshot.readOnlyPatterns
     policy.readOnlyPaths = snapshot.readOnly
@@ -746,7 +785,9 @@ export class WriteProtectPolicyService extends SandboxPolicyService {
     policy.hardenBroker = this.currentHardenBroker()
     policy.hardenWsl = this.currentHardenWsl()
     policy.hardenSignals = this.currentHardenSignals()
-    if (sessionId !== undefined && root !== undefined) this.rememberSession(sessionId, root)
+    policy.additionalProtectionRoots = roots.slice(1).map(path => ({
+      root: path, patterns: this.readOnlyTextAt(path), rulesFile: this.rulesFilePath(path),
+    }))
     return policy
   }
 
@@ -755,34 +796,17 @@ export class WriteProtectPolicyService extends SandboxPolicyService {
    * 根取该会话最近一次解析出来的那一份, 没有就用调用方给的 cwd, 两者都没有时
    * 保护路径不展开也不回退部署根, 只带设置页原文.
    *
-   * 这里刻意不走本类覆写过的 `resolve()`: 那一支会先按"无会话"解析一次, 从而把
-   * 保护路径的展开基准落到部署根 (进程 cwd) 上. 本方法只借 super 的 mode 与部署
-   * 默认值, 保护范围随后全部按会话自己那份重算.
+   * 有活会话时使用原生注册表的最新目录, 否则只用部署默认值和已知的会话根.
    * @param sessionId - 目标会话 id.
    * @param cwd - 会话日志里的 cwd, 供会话尚未被 resolve 过时定位工作区根.
    */
   resolveForSession(sessionId: string, cwd?: string): SandboxExecutionPolicy {
+    const session = this.liveSessions.get(sessionId)?.deref()
+    if (session) return this.resolve({ session })
     const base = super.resolve({})
     const workspaceRoot = this.workspaceRootOfSession(sessionId, cwd)
-    const snapshot = this.snapshot(workspaceRoot, sessionId)
-    return {
-      ...base,
-      // 根未知时保留 super 的部署根字段: 此时保护清单为空, 该字段只作为 allow-list
-      // 边界存在, 不参与任何保护路径判定.
-      workspaceRoot: workspaceRoot ?? base.workspaceRoot,
-      sessionId: sessionId as SandboxExecutionPolicy['sessionId'],
-      readOnlyPatterns: snapshot.readOnlyPatterns,
-      readOnlyPaths: snapshot.readOnly,
-      writablePaths: snapshot.writable,
-      writableOverrides: snapshot.overrides,
-      readDenyPatterns: snapshot.readDenyPatterns,
-      readDenyPaths: snapshot.readDeny,
-      sessionGrantPaths: snapshot.sessionGrantPaths,
-      rulesFilePath: workspaceRoot === undefined ? undefined : this.rulesFilePath(workspaceRoot),
-      hardenBroker: this.currentHardenBroker(),
-      hardenWsl: this.currentHardenWsl(),
-      hardenSignals: this.currentHardenSignals(),
-    }
+    base.sessionId = sessionId as SandboxExecutionPolicy['sessionId']
+    return this.withProtection(base, workspaceRoot, sessionId)
   }
 }
 

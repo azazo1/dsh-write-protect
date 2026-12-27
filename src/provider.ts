@@ -41,6 +41,7 @@ import {
 } from './seatbelt.ts'
 import { isWslHost, wslHardenArgs } from './wsl.ts'
 import { bwrapSignalIsolationArgs } from './signals.ts'
+import { protectionRoots, rulesFiles } from './protection-roots.ts'
 
 export const name = 'dsh-write-protect-provider'
 
@@ -127,6 +128,12 @@ export class WriteProtectSandboxProvider extends LocalSandboxProvider {
       // 只挂成只读 (那个模式下不叠任何写侧放行). 没有读拒绝可解时不改 argv.
       if (workspaceWrite && grants.length > 0) next = this.withBwrapGrantBinds(next, grants, true)
       else if (hasReadDeny && grants.length > 0) next = this.withBwrapGrantBinds(next, grants, false)
+      // 目录旁路不能覆盖规则文件. 已被读拒绝遮住的文件不能因只读挂载重新露出.
+      if (workspaceWrite) {
+        const files = rulesFiles(policy).filter(file => existsSync(file)
+          && !readDeny.some(path => file === path || file.startsWith(`${path}/`)))
+        if (files.length) next = this.withBwrapReadonly(next, files)
+      }
       return next
     }
     if (isLandlock) {
@@ -167,12 +174,13 @@ export class WriteProtectSandboxProvider extends LocalSandboxProvider {
     if (!needsScan) {
       return { ...policy, writablePaths: granted, readOnlyPaths: protectedPaths, readDenyPaths: declaredReadDeny }
     }
-    const snap = await materialize(policy.workspaceRoot)
+    const snapshots = await Promise.all(protectionRoots(policy).map(({ root }) => materialize(root)))
     return {
       ...policy,
-      writablePaths: unique([...granted, ...snap.writable]),
-      readOnlyPaths: unique([...protectedPaths, ...snap.readOnly]),
-      readDenyPaths: unique([...declaredReadDeny, ...snap.readDeny ?? []]),
+      // 副目录只贡献限制, 不允许它们把相对可写项展开成新的授权.
+      writablePaths: unique([...granted, ...snapshots[0]!.writable]),
+      readOnlyPaths: unique([...protectedPaths, ...snapshots.flatMap(snap => snap.readOnly)]),
+      readDenyPaths: unique([...declaredReadDeny, ...snapshots.flatMap(snap => snap.readDeny ?? [])]),
     }
   }
 
@@ -215,13 +223,14 @@ export class WriteProtectSandboxProvider extends LocalSandboxProvider {
     if (protectedPaths.length > 0) forms.push(seatbeltSubpathDeny(protectedPaths, 'file-write*'))
     // 按原文生成的正则拒绝: 不依赖枚举清单, 所以会话中途才出现的受保护路径
     // (例如刚被 `git init` 建出来的 `.git`) 在后续命令里同样挡得住.
+    const roots = protectionRoots(policy)
     if (workspaceWrite) {
-      forms.push(...seatbeltRegexDenials(policy.readOnlyPatterns ?? '', policy.workspaceRoot, 'file-write*'))
+      for (const { root, patterns } of roots) forms.push(...seatbeltRegexDenials(patterns, root, 'file-write*'))
     }
     const readDeny = policy.readDenyPaths ?? []
     if (readDeny.length > 0) forms.push(seatbeltSubpathDeny(readDeny, 'file-read*'))
     // 读拒绝同样有正则通道: 字面条目不受展开缓存窗口影响.
-    forms.push(...seatbeltRegexDenials(policy.readDenyPatterns ?? '', policy.workspaceRoot, 'file-read*'))
+    for (const { root } of roots) forms.push(...seatbeltRegexDenials(policy.readDenyPatterns ?? '', root, 'file-read*'))
     const readable = grants.filter(path => !isFilesystemRoot(path))
     const hasReadDeny = readDeny.length > 0 || (policy.readDenyPatterns ?? '').trim().length > 0
     if (readable.length > 0 && (workspaceWrite || hasReadDeny)) {
@@ -232,6 +241,8 @@ export class WriteProtectSandboxProvider extends LocalSandboxProvider {
     }
     // 信号限制: 只让沙箱内的命令给同一沙箱内的进程发信号. 放在 broker 拒绝形式
     // 之前, 因为那一组必须留在 profile 最末尾 (也是 last-match-wins 的读法).
+    const files = rulesFiles(policy)
+    if (workspaceWrite && files.length) forms.push(seatbeltSubpathDeny(files, 'file-write*'))
     if (policy.hardenSignals !== false) forms.push(...SEATBELT_SIGNAL_DENIALS)
     if (policy.hardenBroker !== false) forms.push(...SEATBELT_BROKER_DENIALS)
     return forms

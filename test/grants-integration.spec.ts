@@ -5,7 +5,7 @@
 // policy 服务, 因此验证的是接线 —— 面板加进去的授权确实出现在该会话的 policy 里,
 // 撤回之后又消失, 并且通知真的投到了该会话的 agent 上.
 
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -89,6 +89,38 @@ afterEach(() => {
 })
 
 describe('会话面板与 policy 的接线', () => {
+  it('会话切换主目录后, 面板的相对授权不落在旧目录', async () => {
+    const session = { id: SESSION_ID, header: { cwd: workspace } } as never
+    policy.resolve({ session })
+    ctx.provide('workingDirectory', { get: () => outside })
+    const added = await post({ sessionId: SESSION_ID, action: 'add', path: 'protected', cwd: workspace })
+    expect(added.json.changed).toEqual({ path: join(outside, 'protected'), kind: 'override', action: 'add' })
+    expect(policy.resolve({ session }).writablePaths).toEqual([])
+  })
+
+  it('原生会话副目录独立保护, 目录移除后旁路不再授予命令写权限', async () => {
+    const session = { id: SESSION_ID, header: { cwd: workspace } } as never
+    writeFileSync(join(outside, '.readonly'), '/local\n')
+    const release = policy.registerWritableRoot(session, outside)
+    const snapshot = policy.resolve({ session })
+    expect(snapshot.additionalProtectionRoots?.map(item => item.root)).toEqual([outside])
+    expect(policy.protectedPatternFor(SESSION_ID, workspace, join(outside, 'local'))).toBeDefined()
+    expect(policy.protectedPatternFor(SESSION_ID, workspace, join(outside, 'sub', 'local'))).toBeUndefined()
+    expect(policy.protectedPatternFor(SESSION_ID, workspace, join(workspace, 'local'))).toBeUndefined()
+    const path = join(outside, 'local')
+    const added = await post({ sessionId: SESSION_ID, action: 'add', path })
+    expect(added.json.additionalRoots).toEqual([outside])
+    expect(added.json.changed).toEqual({ kind: 'override', action: 'add', path })
+    const blocked = await post({ sessionId: SESSION_ID, action: 'add', path: join(outside, '.readonly') })
+    expect(blocked.status).toBe(400)
+    expect(policy.resolve({ session }).sessionGrantPaths).toEqual([path])
+    release()
+    const updated = policy.resolveForSession(SESSION_ID)
+    expect(updated.additionalProtectionRoots).toEqual([])
+    expect(updated.sessionGrantPaths).toEqual([])
+    expect(updated.writablePaths).toEqual([])
+  })
+
   it('两条路由都挂在 connection 上', () => {
     expect([...handlers.keys()].sort()).toEqual([GRANTS_PATH, PREVIEW_PATH])
   })
